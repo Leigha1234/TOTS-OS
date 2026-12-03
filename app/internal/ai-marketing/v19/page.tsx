@@ -1,0 +1,1022 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { createBrowserClient } from "@supabase/ssr";
+
+export default function MarketingV15() {
+  const [business, setBusiness] = useState("Moray Training Club");
+  const [goal, setGoal] = useState("");
+  const [budget, setBudget] = useState("10");
+  const [mode, setMode] = useState("assistant");
+  const [social, setSocial] = useState(true);
+  const [ads, setAds] = useState(true);
+  const [email, setEmail] = useState(true);
+  const [message, setMessage] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(false);
+  type CalendarItem = {
+    id: string;
+    date: string;
+    channel: string;
+    activity: string;
+    status: string;
+  };
+
+  const [calendar, setCalendar] = useState<CalendarItem[]>([]);
+  const [calendarLoaded, setCalendarLoaded] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("orbi-ai-marketing-v19-calendar");
+
+      if (saved) {
+        const parsed = JSON.parse(saved);
+
+        if (Array.isArray(parsed)) {
+          setCalendar(
+            parsed.filter(item =>
+              item &&
+              typeof item.id === "string" &&
+              typeof item.date === "string" &&
+              typeof item.channel === "string" &&
+              typeof item.activity === "string"
+            )
+          );
+        }
+      }
+    } catch (error) {
+      console.error("Could not restore marketing calendar", error);
+    } finally {
+      setCalendarLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!calendarLoaded) return;
+
+    try {
+      localStorage.setItem(
+        "orbi-ai-marketing-v19-calendar",
+        JSON.stringify(calendar)
+      );
+    } catch (error) {
+      console.error("Could not save marketing calendar", error);
+    }
+  }, [calendar, calendarLoaded]);
+
+  const [autoSaveEnabled, setAutoSaveEnabled] = useState(false);
+  const autoSaveBaseline = useRef<Record<string, string>>({});
+  const autoSaveRunning = useRef(false);
+  const autoSaveRevision = useRef(0);
+  const autoSaveEnabledRef = useRef(false);
+  const [autoSaveStatus, setAutoSaveStatus] = useState(
+    "Automatic cloud saving is off."
+  );
+
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudMessage, setCloudMessage] = useState("");
+
+  function calendarEntrySignature(item: CalendarItem) {
+    return JSON.stringify({
+      date: item.date,
+      channel: item.channel,
+      activity: item.activity
+    });
+  }
+
+  function validAutoSaveEntry(item: CalendarItem) {
+    if (!item.id || item.id.length > 100) return false;
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(item.date)) return false;
+
+    const date = new Date(item.date + "T00:00:00Z");
+
+    if (
+      Number.isNaN(date.getTime()) ||
+      date.toISOString().slice(0, 10) !== item.date
+    ) return false;
+
+    if (
+      !["Social Media", "Meta Ads", "Email Marketing"].includes(item.channel)
+    ) return false;
+
+    return Boolean(item.activity.trim()) && item.activity.length <= 20000;
+  }
+
+  const latestCalendar = useRef(calendar);
+  latestCalendar.current = calendar;
+
+  const [autoSaveCycle, setAutoSaveCycle] = useState(0);
+
+  useEffect(() => {
+    if (!calendarLoaded || !autoSaveEnabled || calendar.length === 0) {
+      return;
+    }
+
+    const pending = calendar.filter(
+      item =>
+        autoSaveBaseline.current[item.id] !== calendarEntrySignature(item)
+    );
+
+    if (!pending.length) return;
+
+    if (autoSaveRunning.current) {
+      setAutoSaveStatus("Changes queued while cloud save finishes...");
+      return;
+    }
+
+    setAutoSaveStatus("Unsaved changes — waiting to save...");
+
+    const timer = window.setTimeout(async () => {
+      if (autoSaveRunning.current || !autoSaveEnabledRef.current) return;
+
+      const invalid = pending.find(item => !validAutoSaveEntry(item));
+
+      if (invalid) {
+        setAutoSaveStatus(
+          "Auto-save paused: check changed activities for valid dates and non-empty text."
+        );
+        return;
+      }
+
+      autoSaveRunning.current = true;
+      const revision = autoSaveRevision.current;
+      let failed = false;
+
+      setAutoSaveStatus("Saving changes to cloud...");
+
+      try {
+        for (const item of pending) {
+          if (
+            !autoSaveEnabledRef.current ||
+            revision !== autoSaveRevision.current
+          ) break;
+
+          await calendarCloudRequest("POST", {
+            entry_key: item.id,
+            activity_date: item.date,
+            channel: item.channel,
+            activity: item.activity,
+            status: "Draft"
+          });
+
+          autoSaveBaseline.current[item.id] =
+            calendarEntrySignature(item);
+        }
+      } catch (error) {
+        failed = true;
+        setAutoSaveStatus(
+          error instanceof Error
+            ? `Auto-save failed: ${error.message}`
+            : "Auto-save failed."
+        );
+      } finally {
+        autoSaveRunning.current = false;
+
+        if (
+          autoSaveEnabledRef.current &&
+          revision === autoSaveRevision.current
+        ) {
+          const remaining = latestCalendar.current.filter(
+            item =>
+              autoSaveBaseline.current[item.id] !==
+              calendarEntrySignature(item)
+          );
+
+          if (!remaining.length && !failed) {
+            setAutoSaveStatus("Saved to Cloud ✓");
+          } else if (!failed) {
+            setAutoSaveStatus("Newer changes queued for cloud saving...");
+            setAutoSaveCycle(previous => previous + 1);
+          }
+        }
+      }
+    }, 2000);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    calendar,
+    calendarLoaded,
+    autoSaveEnabled,
+    cloudBusy,
+    autoSaveCycle
+  ]);
+
+  async function calendarCloudRequest(
+    method: "GET" | "POST",
+    body?: Record<string, unknown>
+  ) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+    if (!url || !anon) {
+      throw new Error("Supabase is not configured.");
+    }
+
+    const supabase = createBrowserClient(url, anon);
+
+    const {
+      data: { session },
+      error: sessionError
+    } = await supabase.auth.getSession();
+
+    if (sessionError || !session?.access_token) {
+      throw new Error("Please sign in before using cloud storage.");
+    }
+
+    const response = await fetch("/api/internal/ai-marketing/calendar", {
+      method,
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+        ...(body ? { "Content-Type": "application/json" } : {})
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      cache: "no-store"
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error || "Cloud request failed.");
+    }
+
+    return result;
+  }
+
+  async function saveCalendarToCloud() {
+    if (!calendar.length) {
+      setCloudMessage("Generate a calendar before saving.");
+      return;
+    }
+
+    setCloudBusy(true);
+    setCloudMessage("Saving calendar drafts to Supabase...");
+
+    try {
+      for (const item of calendar) {
+        await calendarCloudRequest("POST", {
+          entry_key: item.id,
+          activity_date: item.date,
+          channel: item.channel,
+          activity: item.activity,
+          status: "Draft"
+        });
+      }
+
+      setCloudMessage(
+        `Saved ${calendar.length} calendar drafts to Supabase.`
+      );
+    } catch (error) {
+      setCloudMessage(
+        error instanceof Error
+          ? `Cloud save failed: ${error.message}`
+          : "Cloud save failed."
+      );
+    } finally {
+      setCloudBusy(false);
+    }
+  }
+
+  async function loadCalendarFromCloud() {
+    if (
+      calendar.length > 0 &&
+      !window.confirm(
+        "Replace the calendar currently displayed with cloud drafts? " +
+        "Unsaved local changes may be lost."
+      )
+    ) {
+      return;
+    }
+
+    setCloudBusy(true);
+    setCloudMessage("Loading calendar drafts from Supabase...");
+
+    try {
+      const result = await calendarCloudRequest("GET");
+
+      if (!Array.isArray(result.entries)) {
+        throw new Error("Unexpected calendar response.");
+      }
+
+      const items: CalendarItem[] = result.entries.map(
+        (entry: {
+          entry_key: string;
+          activity_date: string;
+          channel: string;
+          activity: string;
+          status: string;
+        }) => ({
+          id: entry.entry_key,
+          date: entry.activity_date,
+          channel: entry.channel,
+          activity: entry.activity,
+          status: entry.status
+        })
+      );
+
+      if (items.length === 0) {
+        setCloudMessage(
+          "No cloud drafts found. Your local calendar has been preserved."
+        );
+        return;
+      }
+
+      // Prevent pending automatic saves from overwriting loaded drafts.
+      autoSaveRevision.current += 1;
+
+      // Loaded cloud drafts become the new automatic-save baseline.
+      autoSaveBaseline.current = Object.fromEntries(
+        items.map(item => [
+          item.id,
+          calendarEntrySignature(item)
+        ])
+      );
+
+      setCalendar(items);
+      setAutoSaveStatus(
+        autoSaveEnabled
+          ? "Cloud drafts loaded. Future edits will save automatically."
+          : "Automatic cloud saving is off."
+      );
+      setCloudMessage(
+        `Loaded ${items.length} calendar drafts from Supabase.`
+      );
+    } catch (error) {
+      setCloudMessage(
+        error instanceof Error
+          ? `Cloud load failed: ${error.message}`
+          : "Cloud load failed."
+      );
+    } finally {
+      setCloudBusy(false);
+    }
+  }
+
+  const [calendarBusy, setCalendarBusy] = useState<string | null>(null);
+  const [calendarError, setCalendarError] = useState<Record<string, string>>({});
+
+  async function generateCalendarContent(item: CalendarItem) {
+    if (!business.trim() || !goal.trim()) {
+      setCalendarError(previous => ({
+        ...previous,
+        [item.id]: "Enter a business and marketing goal first."
+      }));
+      return;
+    }
+
+    const dailyBudget = Number(budget);
+    if (!Number.isFinite(dailyBudget) || dailyBudget < 0) {
+      setCalendarError(previous => ({
+        ...previous,
+        [item.id]: "Enter a valid daily advertising budget."
+      }));
+      return;
+    }
+
+    setCalendarBusy(item.id);
+    setCalendarError(previous => ({ ...previous, [item.id]: "" }));
+
+    try {
+      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+      if (!url || !anon) {
+        throw new Error("Supabase is not configured.");
+      }
+
+      const supabase = createBrowserClient(url, anon);
+      const { data: { session } } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        throw new Error("Please sign in to ORBI first.");
+      }
+
+      const channel =
+        item.channel === "Social Media"
+          ? "Social"
+          : item.channel === "Meta Ads"
+          ? "Meta Ads"
+          : "Email";
+
+      const instructions =
+        channel === "Social"
+          ? "Write a complete, original Instagram/Facebook post with caption, relevant hashtags and a clear call to action."
+          : channel === "Meta Ads"
+          ? "Write a practical Meta advertising draft with primary text, headline, audience suggestion and a plan that stays within the stated daily budget. Do not claim actual performance data."
+          : "Write a complete promotional email draft with subject, preview text, body and call to action. Assume recipients must have appropriate marketing permission.";
+
+      const response = await fetch(
+        "/api/internal/ai-marketing/generate",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${session.access_token}`
+          },
+          body: JSON.stringify({
+            business: business.trim(),
+            channel,
+            tone: "Professional, engaging and persuasive",
+            goal: [
+              goal.trim(),
+              "Planned date: " + item.date,
+              "Calendar activity: " + item.activity,
+              "Maximum daily advertising budget: £" + dailyBudget,
+              instructions,
+              "Create draft content only. Do not publish, send or spend money."
+            ].join("\n")
+          })
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "AI generation failed.");
+      }
+
+      const generated = String(data.draft || "").trim();
+
+      if (!generated) {
+        throw new Error("ORBI returned an empty draft.");
+      }
+
+      setCalendar(previous =>
+        previous.map(entry =>
+          entry.id === item.id
+            ? { ...entry, activity: generated, status: "Draft" }
+            : entry
+        )
+      );
+    } catch (error) {
+      setCalendarError(previous => ({
+        ...previous,
+        [item.id]:
+          error instanceof Error
+            ? error.message
+            : "Could not generate calendar content."
+      }));
+    } finally {
+      setCalendarBusy(null);
+    }
+  }
+
+  function createCalendar() {
+    const items: CalendarItem[] = [];
+    const start = new Date();
+
+    for (let day = 0; day < 30; day++) {
+      const date = new Date(start);
+      date.setDate(start.getDate() + day);
+
+      const formatted = [
+        date.getFullYear(),
+        String(date.getMonth() + 1).padStart(2, "0"),
+        String(date.getDate()).padStart(2, "0")
+      ].join("-");
+
+      if (social && [0, 2, 4, 6].includes(day % 7)) {
+        items.push({
+          id: `social-${day}`,
+          date: formatted,
+          channel: "Social Media",
+          activity: "Prepare and review Instagram/Facebook post",
+          status: "Draft"
+        });
+      }
+
+      if (ads && [0, 7, 14, 21, 28].includes(day)) {
+        items.push({
+          id: `ads-${day}`,
+          date: formatted,
+          channel: "Meta Ads",
+          activity: day === 0
+            ? `Prepare advertising campaign — maximum £${budget}/day`
+            : "Review advertising performance and proposed improvements",
+          status: "Draft"
+        });
+      }
+
+      if (email && [3, 10, 17, 24].includes(day)) {
+        items.push({
+          id: `email-${day}`,
+          date: formatted,
+          channel: "Email Marketing",
+          activity: "Prepare promotional email for review",
+          status: "Draft"
+        });
+      }
+    }
+
+    setCalendar(items);
+  }
+
+
+  const card = "rounded-2xl border border-gray-200 bg-white p-6 shadow-sm";
+  const input = "w-full rounded-xl border border-gray-200 p-3 text-sm outline-none focus:border-emerald-700";
+
+
+  async function preparePlan() {
+    if (!goal.trim()) {
+      setMessage("Tell ORBI what you want to achieve first.");
+      return;
+    }
+
+    if (!business.trim()) {
+      setMessage("Enter your business name first.");
+      return;
+    }
+
+    const channels: string[] = [
+      ...(social ? ["Social Media"] : []),
+      ...(ads ? ["Paid Advertising"] : []),
+      ...(email ? ["Email Marketing"] : [])
+    ];
+
+    if (!channels.length) {
+      setMessage("Choose at least one marketing channel.");
+      return;
+    }
+
+    setLoading(true);
+    setDrafts({});
+    setMessage("ORBI is preparing your marketing strategy...");
+
+    try {
+      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+      if (!url || !anon) {
+        throw new Error("Supabase is not configured.");
+      }
+
+      const supabase = createBrowserClient(url, anon);
+
+      const { data: { session } } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        throw new Error("Please sign in to ORBI first.");
+      }
+
+      const results = [];
+
+      for (const selectedChannel of channels) {
+        const channel =
+          selectedChannel === "Social Media"
+            ? "Social"
+            : selectedChannel === "Paid Advertising"
+            ? "Meta Ads"
+            : "Email";
+
+        const response = await fetch(
+          "/api/internal/ai-marketing/generate",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${session.access_token}`
+            },
+            body: JSON.stringify({
+              business,
+              channel,
+              tone: "Professional, engaging and persuasive",
+              goal:
+                goal +
+                "\\nDaily advertising budget limit: £" +
+                budget +
+                ".\\nOperating mode: " +
+                mode +
+                ".\\nCreate a practical marketing draft for this channel."
+            })
+          }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.error || "AI generation failed.");
+        }
+
+        const generatedDraft = String(data.draft || "");
+        setDrafts(previous => ({
+          ...previous,
+          [selectedChannel]: generatedDraft
+        }));
+
+        results.push(selectedChannel + " draft generated.");
+      }
+
+      setMessage(
+        "ORBI AI MARKETING STRATEGY\\n\\n" +
+        "Business: " + business + "\\n" +
+        "Goal: " + goal + "\\n" +
+        "Daily advertising budget: £" + budget + "\\n" +
+        "Mode: " + mode + "\\n\\n" +
+        results.join("\\n\\n") +
+        "\\n\\nDRAFT ONLY — Nothing has been published, emailed or charged."
+      );
+
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Something went wrong generating your marketing plan."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-[#f6f8f7] px-5 py-10 text-gray-900">
+      <div className="mx-auto max-w-5xl space-y-6">
+
+        <header className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-bold tracking-[0.2em] text-emerald-900">
+              ORBI / AI MARKETING
+            </p>
+            <h1 className="mt-2 text-3xl font-semibold">
+              Your AI Marketing Assistant
+            </h1>
+            <p className="mt-2 text-sm text-gray-500">
+              One assistant. Every marketing channel. One simple workspace.
+            </p>
+          </div>
+          <span className="rounded-full bg-emerald-100 px-4 py-2 text-xs font-semibold text-emerald-900">
+            V17 Saved Marketing Calendar · Drafts only
+          </span>
+        </header>
+
+        <section className={card}>
+          <h2 className="text-xl font-semibold">
+            What would you like ORBI to achieve?
+          </h2>
+          <p className="mt-1 text-sm text-gray-500">
+            Describe your marketing goal in plain English.
+          </p>
+
+          <div className="mt-5 space-y-4">
+            <div>
+              <label className="mb-2 block text-sm font-medium">Business</label>
+              <input
+                className={input}
+                value={business}
+                onChange={(e) => setBusiness(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label className="mb-2 block text-sm font-medium">
+                Your marketing goal
+              </label>
+              <textarea
+                className={input}
+                rows={5}
+                placeholder="Example: Get more beginner HYROX bookings. Post on Instagram and Facebook four times per week, run local ads and create a monthly email newsletter."
+                value={goal}
+                onChange={(e) => setGoal(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label className="mb-2 block text-sm font-medium">
+                Maximum daily advertising budget (£)
+              </label>
+              <input
+                className={input}
+                type="number"
+                min="0"
+                step="1"
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+              />
+              <p className="mt-1 text-xs text-gray-500">
+                Planning only. This does not authorise or spend money.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section className={card}>
+          <h2 className="text-lg font-semibold">Marketing channels</h2>
+          <p className="mt-1 text-sm text-gray-500">
+            Choose what ORBI should include in your strategy.
+          </p>
+
+          <div className="mt-5 grid gap-3 md:grid-cols-3">
+            {[
+              { label: "Social Media", value: social, set: setSocial, icon: "📱" },
+              { label: "Paid Advertising", value: ads, set: setAds, icon: "📣" },
+              { label: "Email Marketing", value: email, set: setEmail, icon: "✉️" }
+            ].map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => item.set(!item.value)}
+                className={`rounded-xl border p-5 text-left transition ${
+                  item.value
+                    ? "border-emerald-700 bg-emerald-50"
+                    : "border-gray-200 bg-white"
+                }`}
+              >
+                <div className="text-2xl">{item.icon}</div>
+                <div className="mt-3 font-semibold">{item.label}</div>
+                <div className="mt-2 text-xs text-gray-500">
+                  {item.value ? "✓ Included" : "Not included"}
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className={card}>
+          <h2 className="text-lg font-semibold">How should ORBI work?</h2>
+
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setMode("assistant")}
+              className={`rounded-xl border p-5 text-left ${
+                mode === "assistant"
+                  ? "border-emerald-700 bg-emerald-50"
+                  : "border-gray-200"
+              }`}
+            >
+              <div className="font-semibold">🤖 Assistant Mode</div>
+              <p className="mt-2 text-sm text-gray-500">
+                ORBI prepares your marketing for you to review.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMode("autopilot")}
+              className={`rounded-xl border p-5 text-left ${
+                mode === "autopilot"
+                  ? "border-emerald-700 bg-emerald-50"
+                  : "border-gray-200"
+              }`}
+            >
+              <div className="font-semibold">⚡ Autopilot Mode</div>
+              <p className="mt-2 text-sm text-gray-500">
+                Future option for approved automatic publishing and campaigns.
+              </p>
+            </button>
+          </div>
+
+          <p className="mt-4 text-xs text-amber-700">
+            Autopilot is not active in this preview. Selecting it does not
+            enable publishing, sending or advertising.
+          </p>
+        </section>
+
+        <button
+          type="button"
+          onClick={preparePlan}
+          disabled={loading}
+          className="w-full rounded-xl bg-[#104b3c] px-6 py-4 font-semibold text-white hover:bg-[#0b392d]"
+        >
+          {loading ? "✨ ORBI is thinking..." : "✨ Generate My AI Marketing Plan"}
+        </button>
+
+        {message && (
+          <section className={card}>
+            <h2 className="mb-3 text-lg font-semibold">Your marketing brief</h2>
+            <pre className="whitespace-pre-wrap font-sans text-sm leading-7 text-gray-700">
+              {message.replace(/\\n/g, "\n")}
+            </pre>
+          </section>
+        )}
+
+        {Object.keys(drafts).length > 0 && (
+          <section className="space-y-5">
+            <div>
+              <h2 className="text-2xl font-semibold">
+                Your AI Marketing Workspace
+              </h2>
+              <p className="mt-2 text-sm text-gray-500">
+                Review and edit the content ORBI has created.
+                Everything remains a draft.
+              </p>
+            </div>
+
+            {[
+              { key: "Social Media", title: "📱 Social Media Content" },
+              { key: "Paid Advertising", title: "📣 Meta Advertising" },
+              { key: "Email Marketing", title: "✉️ Email Marketing" }
+            ].filter(item => drafts[item.key] !== undefined)
+              .map(item => (
+                <article key={item.key} className={card}>
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                    <h3 className="text-lg font-semibold">
+                      {item.title}
+                    </h3>
+                    <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-800">
+                      Draft · Not published
+                    </span>
+                  </div>
+
+                  <textarea
+                    className="min-h-[300px] w-full rounded-xl border border-gray-200 p-4 font-mono text-sm leading-7 outline-none focus:border-emerald-700"
+                    value={drafts[item.key]}
+                    onChange={event =>
+                      setDrafts(previous => ({
+                        ...previous,
+                        [item.key]: event.target.value
+                      }))
+                    }
+                  />
+
+                  <div className="mt-4 flex flex-wrap gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigator.clipboard.writeText(drafts[item.key])
+                      }
+                      className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium hover:bg-gray-50"
+                    >
+                      Copy Content
+                    </button>
+                  </div>
+                </article>
+              ))}
+          </section>
+        )}
+
+
+        <section className={card}>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-semibold">
+                📅 30-Day Marketing Calendar
+              </h2>
+              <p className="mt-1 text-sm text-gray-500">
+                Plan and edit your upcoming marketing activities.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={createCalendar}
+              className="rounded-xl bg-[#104b3c] px-5 py-3 text-sm font-semibold text-white"
+            >
+              Generate 30-Day Calendar
+            </button>
+          </div>
+
+          <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+            <label className="flex items-center gap-3 text-sm font-semibold text-emerald-900">
+              <input
+                type="checkbox"
+                checked={autoSaveEnabled}
+                onChange={event => {
+                  const enabled = event.target.checked;
+
+                  autoSaveEnabledRef.current = enabled;
+                  autoSaveRevision.current += 1;
+
+                  if (enabled) {
+                    autoSaveBaseline.current = Object.fromEntries(
+                      calendar.map(item => [
+                        item.id,
+                        calendarEntrySignature(item)
+                      ])
+                    );
+                  }
+
+                  setAutoSaveEnabled(enabled);
+                  setAutoSaveStatus(
+                    event.target.checked
+                      ? "Automatic saving enabled. Future edits will save after 2 seconds."
+                      : "Automatic cloud saving is off."
+                  );
+                }}
+              />
+              Enable Automatic Cloud Saving
+            </label>
+
+            <p className="mt-2 text-xs text-emerald-800">
+              V19 uses the same cloud calendar as V18.
+              Automatic saving is disabled by default.
+            </p>
+
+            <p className="mt-2 text-xs text-gray-600" role="status">
+              {autoSaveStatus}
+            </p>
+          </div>
+
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={saveCalendarToCloud}
+              disabled={cloudBusy || calendar.length === 0}
+              className="rounded-xl border border-emerald-700 px-4 py-2 text-sm font-semibold text-emerald-800 disabled:opacity-50"
+            >
+              ☁️ Save to Cloud
+            </button>
+
+            <button
+              type="button"
+              onClick={loadCalendarFromCloud}
+              disabled={cloudBusy}
+              className="rounded-xl border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 disabled:opacity-50"
+            >
+              ☁️ Load from Cloud
+            </button>
+          </div>
+
+          {cloudMessage && (
+            <p className="mt-3 text-sm text-gray-700" role="status">
+              {cloudMessage}
+            </p>
+          )}
+
+          {calendar.length > 0 && (
+            <div className="mt-6 space-y-3">
+              {calendar.map(item => (
+                <div
+                  key={item.id}
+                  className="flex flex-col gap-4 rounded-xl border border-gray-200 bg-white p-5"
+                >
+                  <input
+                    type="date"
+                    className="rounded-lg border p-2 text-sm"
+                    value={item.date}
+                    onChange={e =>
+                      setCalendar(previous =>
+                        previous.map(entry =>
+                          entry.id === item.id
+                            ? { ...entry, date: e.target.value }
+                            : entry
+                        )
+                      )
+                    }
+                  />
+
+                  <div>
+                    <p className="text-sm font-semibold">{item.channel}</p>
+                    <p className="mt-1 text-xs text-amber-700">
+                      Draft · Not scheduled
+                    </p>
+                  </div>
+
+                  <div className="md:col-span-3 flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={calendarBusy !== null}
+                      onClick={() => generateCalendarContent(item)}
+                      className="rounded-lg bg-[#104b3c] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                    >
+                      {calendarBusy === item.id
+                        ? "✨ ORBI is writing..."
+                        : "✨ Generate AI Content"}
+                    </button>
+                    <span className="text-xs text-gray-500">
+                      Editable draft only · Nothing is published or sent
+                    </span>
+                    {calendarError[item.id] && (
+                      <p className="w-full text-sm text-red-700">
+                        {calendarError[item.id]}
+                      </p>
+                    )}
+                  </div>
+
+                  <textarea
+                    className="min-h-[240px] w-full resize-y rounded-xl border border-gray-200 bg-gray-50 p-4 font-mono text-sm leading-7 outline-none focus:border-emerald-700"
+                    rows={2}
+                    value={item.activity}
+                    onChange={e =>
+                      setCalendar(previous =>
+                        previous.map(entry =>
+                          entry.id === item.id
+                            ? { ...entry, activity: e.target.value }
+                            : entry
+                        )
+                      )
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {calendar.length === 0 && (
+            <p className="mt-5 rounded-xl bg-gray-50 p-5 text-sm text-gray-500">
+              Generate a calendar to see your next 30 days of marketing.
+            </p>
+          )}
+
+          <p className="mt-4 text-xs text-gray-500">
+            Planning only. Calendar activities are not published,
+            scheduled, emailed or connected to advertising accounts.
+          </p>
+        </section>
+
+        <footer className="py-4 text-center text-xs text-gray-400">
+          ORBI AI Marketing V19 · Internal preview · No live publishing
+        </footer>
+      </div>
+    </main>
+  );
+}

@@ -7060,8 +7060,8 @@ function MtcMembershipHub({
             </h3>
 
             <p className="mtc-hub-copy mt-6 max-w-md text-sm leading-7 text-white/60">
-              Compare Adult, Couples and Kids memberships, choose the right
-              weekly allowance and start your membership securely.
+              Compare Adult, Couples, Kids and Junior memberships, choose the right
+              class allowance and start your membership securely.
             </p>
 
             <span className="mtc-hub-cta mt-auto flex items-center justify-between rounded-full bg-[#F3E600] px-6 py-4 text-[10px] font-black uppercase tracking-[.13em] text-[#07131F]">
@@ -7575,6 +7575,7 @@ function MembershipShopSections({
 }) {
   const classify = (product: Product) => {
     const value = `${product.name || ""} ${product.sku || ""} ${(product as any).external_plan_code || ""}`.toLowerCase();
+    if (/junior/.test(value)) return "junior";
     if (/kid|child/.test(value)) return "kids";
     if (/student/.test(value)) return "student";
     if (String(product.external_plan_code || "").toUpperCase() === "OPEN_GYM_ONLY" || /open gym only/.test(value)) return "opengym";
@@ -7613,6 +7614,12 @@ function MembershipShopSections({
       eyebrow: "Junior training",
       title: "Kids memberships",
       description: "Choose 1, 2 or 3 Kids sessions per week, with Adult Open Gym options where available.",
+    },
+    {
+      key: "junior",
+      eyebrow: "Ages 13–17",
+      title: "Junior memberships",
+      description: "Choose 4 or 8 eligible coached adult classes per calendar month. Parent or guardian consent required. Kids classes and Open Gym are not included.",
     },
     {
       key: "dropin",
@@ -7682,6 +7689,7 @@ function MembershipCard({
 
   const unlimited = !oneOff && /unlimited/i.test(name);
   const couple = !oneOff && /couple/i.test(name);
+  const junior = !oneOff && (/^JUNIOR_/.test(String(product.external_plan_code || "").toUpperCase()) || /junior/i.test(name));
   const kids = !oneOff && /kid/i.test(name);
   const openGym = /open gym/i.test(name);
   const openGymOnly = String(product.external_plan_code || "").toUpperCase() === "OPEN_GYM_ONLY";
@@ -7689,7 +7697,9 @@ function MembershipCard({
   const monthlyLimit = Number(product.monthly_limit);
   const standardPrice = Number(product.compare_at_price || 0);
 
-  const frequency = openGymOnly
+  const frequency = junior && monthlyLimit > 0
+    ? `${monthlyLimit} classes per calendar month`
+    : openGymOnly
     ? "13 Open Gym sessions per month"
     : student && !unlimited && monthlyLimit === 13
       ? "13 classes per month"
@@ -7703,6 +7713,8 @@ function MembershipCard({
     ? "One-off"
     : student
       ? "Student"
+    : junior
+      ? "Junior"
     : kids
       ? "Kids"
       : couple
@@ -7711,7 +7723,7 @@ function MembershipCard({
 
   const title = oneOff
     ? name
-    : name.replace(/^(Adult|Couples|Kids)\s*[–—-]\s*/i, "");
+    : name.replace(/^(Adult|Couples|Kids|Junior)\s*[–—-]\s*/i, "");
 
   return (
     <article
@@ -7779,6 +7791,19 @@ function MembershipCard({
             <Check size={16} style={{ color: primary }} />
             <span>One-time payment</span>
           </div>
+        )}
+
+        {junior && (
+          <>
+            <div className="flex items-center gap-3">
+              <Check size={16} style={{ color: primary }} />
+              <span>Ages 13–17 · guardian consent required</span>
+            </div>
+            <div className="flex items-center gap-3">
+              <Check size={16} style={{ color: primary }} />
+              <span>Eligible coached adult classes · no Open Gym</span>
+            </div>
+          </>
         )}
 
         {student && !oneOff && (

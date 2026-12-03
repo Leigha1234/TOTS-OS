@@ -1,0 +1,356 @@
+"use client";
+
+import { useState } from "react";
+import { createBrowserClient } from "@supabase/ssr";
+
+export default function MarketingV15() {
+  const [business, setBusiness] = useState("Moray Training Club");
+  const [goal, setGoal] = useState("");
+  const [budget, setBudget] = useState("10");
+  const [mode, setMode] = useState("assistant");
+  const [social, setSocial] = useState(true);
+  const [ads, setAds] = useState(true);
+  const [email, setEmail] = useState(true);
+  const [message, setMessage] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(false);
+
+  const card = "rounded-2xl border border-gray-200 bg-white p-6 shadow-sm";
+  const input = "w-full rounded-xl border border-gray-200 p-3 text-sm outline-none focus:border-emerald-700";
+
+
+  async function preparePlan() {
+    if (!goal.trim()) {
+      setMessage("Tell ORBI what you want to achieve first.");
+      return;
+    }
+
+    if (!business.trim()) {
+      setMessage("Enter your business name first.");
+      return;
+    }
+
+    const channels: string[] = [
+      ...(social ? ["Social Media"] : []),
+      ...(ads ? ["Paid Advertising"] : []),
+      ...(email ? ["Email Marketing"] : [])
+    ];
+
+    if (!channels.length) {
+      setMessage("Choose at least one marketing channel.");
+      return;
+    }
+
+    setLoading(true);
+    setDrafts({});
+    setMessage("ORBI is preparing your marketing strategy...");
+
+    try {
+      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+      if (!url || !anon) {
+        throw new Error("Supabase is not configured.");
+      }
+
+      const supabase = createBrowserClient(url, anon);
+
+      const { data: { session } } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        throw new Error("Please sign in to ORBI first.");
+      }
+
+      const results = [];
+
+      for (const selectedChannel of channels) {
+        const channel =
+          selectedChannel === "Social Media"
+            ? "Social"
+            : selectedChannel === "Paid Advertising"
+            ? "Meta Ads"
+            : "Email";
+
+        const response = await fetch(
+          "/api/internal/ai-marketing/generate",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${session.access_token}`
+            },
+            body: JSON.stringify({
+              business,
+              channel,
+              tone: "Professional, engaging and persuasive",
+              goal:
+                goal +
+                "\\nDaily advertising budget limit: £" +
+                budget +
+                ".\\nOperating mode: " +
+                mode +
+                ".\\nCreate a practical marketing draft for this channel."
+            })
+          }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.error || "AI generation failed.");
+        }
+
+        const generatedDraft = String(data.draft || "");
+        setDrafts(previous => ({
+          ...previous,
+          [selectedChannel]: generatedDraft
+        }));
+
+        results.push(selectedChannel + " draft generated.");
+      }
+
+      setMessage(
+        "ORBI AI MARKETING STRATEGY\\n\\n" +
+        "Business: " + business + "\\n" +
+        "Goal: " + goal + "\\n" +
+        "Daily advertising budget: £" + budget + "\\n" +
+        "Mode: " + mode + "\\n\\n" +
+        results.join("\\n\\n") +
+        "\\n\\nDRAFT ONLY — Nothing has been published, emailed or charged."
+      );
+
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Something went wrong generating your marketing plan."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-[#f6f8f7] px-5 py-10 text-gray-900">
+      <div className="mx-auto max-w-5xl space-y-6">
+
+        <header className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-bold tracking-[0.2em] text-emerald-900">
+              ORBI / AI MARKETING
+            </p>
+            <h1 className="mt-2 text-3xl font-semibold">
+              Your AI Marketing Assistant
+            </h1>
+            <p className="mt-2 text-sm text-gray-500">
+              One assistant. Every marketing channel. One simple workspace.
+            </p>
+          </div>
+          <span className="rounded-full bg-emerald-100 px-4 py-2 text-xs font-semibold text-emerald-900">
+            V15 Marketing Calendar · Drafts only
+          </span>
+        </header>
+
+        <section className={card}>
+          <h2 className="text-xl font-semibold">
+            What would you like ORBI to achieve?
+          </h2>
+          <p className="mt-1 text-sm text-gray-500">
+            Describe your marketing goal in plain English.
+          </p>
+
+          <div className="mt-5 space-y-4">
+            <div>
+              <label className="mb-2 block text-sm font-medium">Business</label>
+              <input
+                className={input}
+                value={business}
+                onChange={(e) => setBusiness(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label className="mb-2 block text-sm font-medium">
+                Your marketing goal
+              </label>
+              <textarea
+                className={input}
+                rows={5}
+                placeholder="Example: Get more beginner HYROX bookings. Post on Instagram and Facebook four times per week, run local ads and create a monthly email newsletter."
+                value={goal}
+                onChange={(e) => setGoal(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label className="mb-2 block text-sm font-medium">
+                Maximum daily advertising budget (£)
+              </label>
+              <input
+                className={input}
+                type="number"
+                min="0"
+                step="1"
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+              />
+              <p className="mt-1 text-xs text-gray-500">
+                Planning only. This does not authorise or spend money.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section className={card}>
+          <h2 className="text-lg font-semibold">Marketing channels</h2>
+          <p className="mt-1 text-sm text-gray-500">
+            Choose what ORBI should include in your strategy.
+          </p>
+
+          <div className="mt-5 grid gap-3 md:grid-cols-3">
+            {[
+              { label: "Social Media", value: social, set: setSocial, icon: "📱" },
+              { label: "Paid Advertising", value: ads, set: setAds, icon: "📣" },
+              { label: "Email Marketing", value: email, set: setEmail, icon: "✉️" }
+            ].map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => item.set(!item.value)}
+                className={`rounded-xl border p-5 text-left transition ${
+                  item.value
+                    ? "border-emerald-700 bg-emerald-50"
+                    : "border-gray-200 bg-white"
+                }`}
+              >
+                <div className="text-2xl">{item.icon}</div>
+                <div className="mt-3 font-semibold">{item.label}</div>
+                <div className="mt-2 text-xs text-gray-500">
+                  {item.value ? "✓ Included" : "Not included"}
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className={card}>
+          <h2 className="text-lg font-semibold">How should ORBI work?</h2>
+
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setMode("assistant")}
+              className={`rounded-xl border p-5 text-left ${
+                mode === "assistant"
+                  ? "border-emerald-700 bg-emerald-50"
+                  : "border-gray-200"
+              }`}
+            >
+              <div className="font-semibold">🤖 Assistant Mode</div>
+              <p className="mt-2 text-sm text-gray-500">
+                ORBI prepares your marketing for you to review.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMode("autopilot")}
+              className={`rounded-xl border p-5 text-left ${
+                mode === "autopilot"
+                  ? "border-emerald-700 bg-emerald-50"
+                  : "border-gray-200"
+              }`}
+            >
+              <div className="font-semibold">⚡ Autopilot Mode</div>
+              <p className="mt-2 text-sm text-gray-500">
+                Future option for approved automatic publishing and campaigns.
+              </p>
+            </button>
+          </div>
+
+          <p className="mt-4 text-xs text-amber-700">
+            Autopilot is not active in this preview. Selecting it does not
+            enable publishing, sending or advertising.
+          </p>
+        </section>
+
+        <button
+          type="button"
+          onClick={preparePlan}
+          disabled={loading}
+          className="w-full rounded-xl bg-[#104b3c] px-6 py-4 font-semibold text-white hover:bg-[#0b392d]"
+        >
+          {loading ? "✨ ORBI is thinking..." : "✨ Generate My AI Marketing Plan"}
+        </button>
+
+        {message && (
+          <section className={card}>
+            <h2 className="mb-3 text-lg font-semibold">Your marketing brief</h2>
+            <pre className="whitespace-pre-wrap font-sans text-sm leading-7 text-gray-700">
+              {message.replace(/\\n/g, "\n")}
+            </pre>
+          </section>
+        )}
+
+        {Object.keys(drafts).length > 0 && (
+          <section className="space-y-5">
+            <div>
+              <h2 className="text-2xl font-semibold">
+                Your AI Marketing Workspace
+              </h2>
+              <p className="mt-2 text-sm text-gray-500">
+                Review and edit the content ORBI has created.
+                Everything remains a draft.
+              </p>
+            </div>
+
+            {[
+              { key: "Social Media", title: "📱 Social Media Content" },
+              { key: "Paid Advertising", title: "📣 Meta Advertising" },
+              { key: "Email Marketing", title: "✉️ Email Marketing" }
+            ].filter(item => drafts[item.key] !== undefined)
+              .map(item => (
+                <article key={item.key} className={card}>
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                    <h3 className="text-lg font-semibold">
+                      {item.title}
+                    </h3>
+                    <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-800">
+                      Draft · Not published
+                    </span>
+                  </div>
+
+                  <textarea
+                    className="min-h-[300px] w-full rounded-xl border border-gray-200 p-4 font-mono text-sm leading-7 outline-none focus:border-emerald-700"
+                    value={drafts[item.key]}
+                    onChange={event =>
+                      setDrafts(previous => ({
+                        ...previous,
+                        [item.key]: event.target.value
+                      }))
+                    }
+                  />
+
+                  <div className="mt-4 flex flex-wrap gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigator.clipboard.writeText(drafts[item.key])
+                      }
+                      className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium hover:bg-gray-50"
+                    >
+                      Copy Content
+                    </button>
+                  </div>
+                </article>
+              ))}
+          </section>
+        )}
+
+        <footer className="py-4 text-center text-xs text-gray-400">
+          ORBI AI Marketing V15 · Internal preview · No live publishing
+        </footer>
+      </div>
+    </main>
+  );
+}

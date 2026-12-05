@@ -1,133 +1,152 @@
-"use client";
-
-import { useState, type FormEvent } from "react";
 import Link from "next/link";
 
-const modules = ["CRM & clients", "Projects", "Calendar", "Finances", "Email marketing", "Social studio", "Online store"];
+export const metadata = {
+  title: "ORBI. | Business software for small teams and agencies",
+  description: "Manage clients, projects, invoices and marketing in one workspace. Choose the modules that fit your business and explore ORBI with a 14-day free trial.",
+};
+
+const modules = [
+  ["Clients & projects", "Keep contact details, notes, deadlines and the next piece of work together."],
+  ["Calendar", "Plan appointments and project deadlines around the time you actually have."],
+  ["Finance", "See what’s been paid, what’s outstanding and who needs a reminder."],
+  ["Email marketing", "Turn a product launch or a quiet week into a campaign for your customers."],
+  ["Social Studio", "Plan posts alongside the campaigns and client work they support."],
+  ["Online store", "Manage products and orders alongside the rest of your business."],
+];
+
+const demo = "mailto:hello@orbi-os.co.uk?subject=ORBI%20demo%20request";
 
 export default function HomePage() {
-  const [firstName, setFirstName] = useState("");
-  const [businessName, setBusinessName] = useState("");
-  const [email, setEmail] = useState("");
-  const [consent, setConsent] = useState(false);
-  const [status, setStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
-  const [message, setMessage] = useState("");
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!consent || status === "loading") return;
-    setStatus("loading");
-    setMessage("");
-    try {
-      const response = await fetch("/api/early-access", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ firstName, businessName, email, consent, source: "homepage" }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "We couldn't add you right now. Please try again.");
-      setStatus("done");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Please try again.");
-      setStatus("error");
-    }
-  }
-
-  return (
-    <main className="orbi-cinema">
-      <style>{`
-        .orbi-cinema{--night:#061c17;--forest:#0b3027;--cream:#f5f0e6;--muted:#b3c3b7;--gold:#c6b99a;background:var(--night);color:var(--cream);min-height:100vh;overflow-x:hidden;font-family:Arial,Helvetica,sans-serif}
-        .orbi-cinema *{box-sizing:border-box}
-        .orbi-cinema a{color:inherit;text-decoration:none}
-        .orbi-cinema button,.orbi-cinema input{font:inherit}
-        .orbi-cinema .frame{width:min(1400px,calc(100% - 112px));margin:0 auto}
-        .orbi-cinema .nav{height:112px;display:flex;align-items:center;justify-content:space-between;position:relative;z-index:4;border-bottom:1px solid #ffffff16}
-        .orbi-cinema .logo{font:600 48px/1 Georgia,'Times New Roman',serif;letter-spacing:-2.8px}
-        .orbi-cinema .navright{display:flex;align-items:center;gap:30px}
-        .orbi-cinema .navhint{font-size:10px;letter-spacing:2.6px;color:#c1c8b7;text-transform:uppercase}
-        .orbi-cinema .login{border:1px solid #f3f0e65c;border-radius:2px;padding:14px 22px;font-size:12px;letter-spacing:.4px;transition:background .2s}
-        .orbi-cinema .login:hover{background:#ffffff16}
-        .orbi-cinema .hero{position:relative;isolation:isolate;min-height:760px;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(350px,.78fr);align-items:center;gap:clamp(40px,6vw,120px);padding:96px 0 116px}
-        .orbi-cinema .hero:before{content:'';position:absolute;inset:-112px calc((min(1400px,100vw - 112px) - 100vw)/2) -50px;z-index:-3;background:radial-gradient(ellipse 50% 70% at 64% 40%,#1d5a443f,transparent 70%),radial-gradient(ellipse 45% 60% at 5% 75%,#22564135,transparent 75%),linear-gradient(120deg,#061b16 10%,#0b3027 63%,#041611)}
-        .orbi-cinema .hero:after{content:'';position:absolute;inset:0;z-index:-2;opacity:.22;background-image:linear-gradient(110deg,transparent 0%,#ffffff0b 48%,transparent 49%),repeating-linear-gradient(90deg,transparent 0,transparent 125px,#ffffff08 126px);pointer-events:none}
-        .orbi-cinema .halo{position:absolute;width:min(72vw,860px);height:min(72vw,860px);border:1px solid #d7d5b12b;border-radius:50%;left:18%;top:1%;z-index:-1;pointer-events:none;box-shadow:0 0 140px #9fc8a50b,inset 0 0 100px #d6e6bc0a}
-        .orbi-cinema .halo:before{content:'';position:absolute;inset:13%;border:1px solid #c6c8a91f;border-radius:50%}
-        .orbi-cinema .halo:after{content:'';position:absolute;width:15px;height:15px;background:#d2c7a6;border-radius:50%;left:12%;top:18%;box-shadow:0 0 40px #e2d4ac77}
-        .orbi-cinema .copy{position:relative;z-index:1;max-width:720px}
-        .orbi-cinema .eyebrow{font-size:11px;letter-spacing:3.6px;text-transform:uppercase;color:#d0c6aa;font-weight:700}
-        .orbi-cinema .launch{display:inline-flex;align-items:center;gap:12px;margin-bottom:34px;color:#e0d8c5;font-size:11px;letter-spacing:2.3px;text-transform:uppercase}
-        .orbi-cinema .launch:before{content:'';height:7px;width:7px;border-radius:50%;background:#d6c59d;box-shadow:0 0 18px #d6c59d}
-        .orbi-cinema .title{font-family:Georgia,'Times New Roman',serif;font-weight:400;font-size:clamp(65px,7.2vw,112px);line-height:1.03;letter-spacing:-.055em;margin:26px 0 30px;max-width:740px}
-        .orbi-cinema .title span{display:block;white-space:nowrap}
-        .orbi-cinema .title em{display:block;font-style:italic;font-weight:400;color:#d5c8a8;white-space:nowrap}
-        .orbi-cinema .intro{font-size:clamp(16px,1.45vw,19px);line-height:1.85;color:#c5d1c6;max-width:535px;margin:0 0 44px}
-        .orbi-cinema .signature{display:flex;align-items:center;gap:16px;font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:#d2c7ab}
-        .orbi-cinema .signature:before{content:'';display:block;width:43px;height:1px;background:#d2c7ab}
-        .orbi-cinema .formpanel{position:relative;z-index:2;background:#f4efe5;color:#0d3329;padding:clamp(30px,3.8vw,58px);border:1px solid #ffffff77;box-shadow:0 34px 110px #00000070;max-width:510px;width:100%;justify-self:end}
-        .orbi-cinema .formpanel .eyebrow{color:#7b7869;font-size:10px}
-        .orbi-cinema .formpanel h2{font:400 clamp(38px,3.6vw,55px)/1.08 Georgia,'Times New Roman',serif;letter-spacing:-2px;margin:18px 0 16px}
-        .orbi-cinema .formpanel p{color:#637268;font-size:14px;line-height:1.75;margin:0 0 27px}
-        .orbi-cinema .field{display:block;font-size:11px;font-weight:700;letter-spacing:.5px;margin:18px 0 9px}
-        .orbi-cinema .input{height:51px;width:100%;border:1px solid #d3d5ca;border-radius:0;background:#fffefa;color:#14392f;padding:0 15px;font-size:14px;outline:none}
-        .orbi-cinema .input:focus{border-color:#245f49;box-shadow:0 0 0 2px #245f4920}
-        .orbi-cinema .checkbox{display:flex;align-items:flex-start;gap:10px;margin-top:22px;font-size:11px;line-height:1.6;color:#596c60;cursor:pointer}
-        .orbi-cinema .checkbox input{margin:3px 0 0;accent-color:#0e3a2c;flex:none}
-        .orbi-cinema .submit{width:100%;margin-top:23px;background:#103c2f;color:#f7f0e3;border:0;min-height:55px;cursor:pointer;font-size:12px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;transition:background .2s}
-        .orbi-cinema .submit:hover{background:#1c5944}
-        .orbi-cinema .submit:disabled{opacity:.6;cursor:wait}
-        .orbi-cinema .error{color:#a23c2f!important;margin:12px 0 0!important}
-        .orbi-cinema .successmark{width:54px;height:54px;border:1px solid #3c6b51;border-radius:50%;display:grid;place-items:center;font-size:28px;margin-bottom:28px}
-        .orbi-cinema .below{border-top:1px solid #ffffff25;border-bottom:1px solid #ffffff25;padding:50px 0 58px;display:grid;grid-template-columns:1fr 1.2fr;gap:60px}
-        .orbi-cinema .below h3{font:400 37px/1.2 Georgia,'Times New Roman',serif;margin:16px 0 0;letter-spacing:-1px}
-        .orbi-cinema .modules{display:flex;flex-wrap:wrap;align-content:center;gap:10px;justify-content:flex-end}
-        .orbi-cinema .module{border:1px solid #d4d6b944;padding:13px 17px;font-size:12px;letter-spacing:.4px;color:#e2e8d9}
-        .orbi-cinema .footer{display:flex;justify-content:space-between;gap:20px;padding:30px 0 38px;font-size:11px;color:#a4b6a8;letter-spacing:.3px}
-        @media(max-width:1100px){.orbi-cinema .frame{width:calc(100% - 64px)}.orbi-cinema .hero{grid-template-columns:minmax(0,1fr) minmax(330px,.9fr);gap:35px}.orbi-cinema .title{font-size:clamp(59px,6.7vw,85px)}.orbi-cinema .hero:before{inset:-112px -32px -50px}}
-        @media(max-width:800px){.orbi-cinema .hero{grid-template-columns:1fr;min-height:auto;padding:85px 0 75px;gap:62px}.orbi-cinema .title{font-size:clamp(64px,10vw,100px)}.orbi-cinema .formpanel{justify-self:start;max-width:600px}.orbi-cinema .halo{width:660px;height:660px;left:8%;top:1%}.orbi-cinema .below{grid-template-columns:1fr;gap:30px}.orbi-cinema .modules{justify-content:flex-start}}
-        @media(max-width:540px){.orbi-cinema .frame{width:calc(100% - 38px)}.orbi-cinema .nav{height:83px}.orbi-cinema .logo{font-size:38px}.orbi-cinema .navhint{display:none}.orbi-cinema .login{font-size:11px;padding:11px 13px}.orbi-cinema .hero{padding:62px 0 65px;gap:44px}.orbi-cinema .hero:before{inset:-83px -19px -30px}.orbi-cinema .title{font-size:clamp(52px,12.6vw,74px);letter-spacing:-.055em;margin:24px 0}.orbi-cinema .launch{font-size:10px;letter-spacing:1.3px}.orbi-cinema .eyebrow{font-size:9px;letter-spacing:2.6px}.orbi-cinema .intro{font-size:16px;margin-bottom:30px}.orbi-cinema .formpanel{padding:32px 25px}.orbi-cinema .below h3{font-size:32px}.orbi-cinema .footer{flex-direction:column}}
-        @media(max-width:360px){.orbi-cinema .title{font-size:46px}}
-        @media(prefers-reduced-motion:reduce){.orbi-cinema .submit,.orbi-cinema .login{transition:none}}
-      `}</style>
-      <div className="frame">
-        <header className="nav">
-          <Link href="/" className="logo" aria-label="ORBI homepage">ORBI.</Link>
-          <div className="navright"><span className="navhint">Everything in your orbit.</span><Link className="login" href="/login">Client login ↗</Link></div>
-        </header>
-        <section className="hero" aria-label="ORBI waiting list">
-          <div className="halo" aria-hidden="true" />
-          <div className="copy">
-            <div className="launch">Launching 30 November 2026</div>
-            <div className="eyebrow">The next chapter of doing business</div>
-            <h1 className="title"><span>Less chaos.</span><em>More orbit.</em></h1>
-            <p className="intro">Your clients, projects, calendar, finances and marketing — beautifully connected in one place. Less time managing the moving parts. More time building what matters.</p>
-            <div className="signature">Your business. One orbit.</div>
+  return <main className="orbit">
+    <style>{`
+      .orbit{--ink:#103c31;--paper:#faf8f1;background:var(--paper);color:var(--ink);font:16px/1.6 Arial,Helvetica,sans-serif;min-height:100vh}
+      .orbit *{box-sizing:border-box}
+      .orbit :is(h1,h2,h3,p){margin:0}
+      .orbit a{color:inherit;text-underline-offset:5px}
+      .orbit :focus-visible{outline:3px solid #cf8941;outline-offset:5px}
+      .orbit .wrap{width:min(1200px,90%);margin:auto}
+      .orbit .dark{background:radial-gradient(ellipse at 78% 46%,#215346,transparent 55%),#08291f;color:var(--paper)}
+      .orbit :is(nav,footer,.actions,.line){display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+      .orbit :is(nav,footer,.line){justify-content:space-between}
+      .orbit nav{padding:23px 0;border-bottom:1px solid #ffffff30;font-size:14px}
+      .orbit nav a{text-decoration:none}
+      .orbit nav a:hover{text-decoration:underline}
+      .orbit .brand{font:bold 32px Georgia;letter-spacing:-1px;display:flex;align-items:center;gap:12px}
+      .orbit .ring{width:29px;height:29px;border:1px solid currentColor;border-radius:50%;position:relative;background:radial-gradient(circle,currentColor 16%,transparent 18%)}
+      .orbit .ring:after{content:'';position:absolute;right:0;top:0;width:7px;height:7px;background:#dccba5;border-radius:50%}
+      .orbit .btn{display:inline-flex;align-items:center;justify-content:center;padding:14px 23px;background:#eadbb9;color:#092d23;text-decoration:none;border-radius:6px;font-weight:bold;font-size:15px}
+      .orbit .btn:hover{background:white;box-shadow:0 0 0 1px #79988b}
+      .orbit .login{border:1px solid #ffffff66;border-radius:6px;padding:10px 19px}
+      .orbit .hero{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:7%;padding:clamp(64px,8vw,125px) 0;overflow:hidden}
+      .orbit small{display:block;font:bold 11px/1.6 Arial;letter-spacing:2px;text-transform:uppercase}
+      .orbit .dark small,.orbit em{color:#e0cca4}
+      .orbit :is(h1,h2){font:normal clamp(40px,4vw,64px)/1.08 Georgia;letter-spacing:-.045em;margin:18px 0 22px}
+      .orbit h1{font-size:clamp(56px,7vw,108px);line-height:1}
+      .orbit .lead{max-width:510px;font-size:18px;color:#d4e2db;margin-bottom:30px}
+      .orbit .hint{font-size:14px;margin-top:15px;color:#d4e2db}
+      .orbit figure{margin:0;position:relative;isolation:isolate;padding:10px}
+      .orbit figure:before{content:'';position:absolute;inset:-9% 0;border:1px solid #dfc79955;border-radius:50%;transform:rotate(-28deg);z-index:-1;box-shadow:0 0 0 40px #ffffff05,0 0 0 41px #ffffff13}
+      .orbit .screen{background:var(--paper);color:var(--ink);border-radius:15px;padding:clamp(18px,3vw,38px);box-shadow:0 24px 55px #00181066;font-size:14px}
+      .orbit .screen small{color:var(--ink)}
+      .orbit .screen h2{font-size:34px;margin:24px 0}
+      .orbit .stats,.orbit .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+      .orbit .stats div{background:#e6eee7;padding:16px 10px;border-radius:8px;font-size:12px}
+      .orbit .stats div:first-child{background:var(--ink);color:white}
+      .orbit strong{display:block;font:normal clamp(19px,2vw,32px) Georgia;margin-top:7px}
+      .orbit .todo{margin-top:26px;font-weight:bold}
+      .orbit .row{padding:12px 0;border-bottom:1px solid #17382d22;gap:6px}
+      .orbit .row span{font-size:12px;color:#50655b}
+      .orbit figcaption{text-align:center;color:#d4e2db;font-size:12px;margin-top:15px}
+      .orbit .block{padding:clamp(52px,7vw,100px) 0}
+      .orbit .grid{gap:30px;margin:36px 0}
+      .orbit article{border-top:1px solid #aab9ad;padding-top:18px}
+      .orbit h3{font:normal 27px Georgia;margin-bottom:10px}
+      .orbit article p{color:#486057}
+      .orbit .agency{background:#103c31}
+      .orbit .agency p{max-width:650px;margin-bottom:26px}
+      .orbit details{border-bottom:1px solid #bbc6bb;padding:18px 0}
+      .orbit summary{cursor:pointer;font-weight:bold}
+      .orbit details p{margin-top:12px;max-width:680px}
+      .orbit footer{padding:26px 0;border-top:1px solid #bbc6bb;font-size:14px}
+      @media(max-width:850px){
+        .orbit .hero{grid-template-columns:1fr;gap:54px}
+        .orbit figure{width:min(100%,560px);margin:auto;padding:0}
+        .orbit .grid{grid-template-columns:1fr 1fr}
+        .orbit nav .wide{display:none}
+      }
+      @media(max-width:530px){
+        .orbit .grid{grid-template-columns:1fr}
+        .orbit .stats{gap:5px}
+        .orbit .stats div{padding:12px 6px}
+        .orbit .actions{gap:15px}
+        .orbit .brand{font-size:26px}
+        .orbit .lead{font-size:16px}
+      }
+    `}</style>
+    <div className="dark">
+      <div className="wrap">
+        <nav aria-label="Main">
+          <Link className="brand" href="/"><span className="ring" aria-hidden="true"/>ORBI.</Link>
+          <div className="actions">
+            <a className="wide" href="#modules">Modules</a>
+            <a className="wide" href="#agencies">For agencies</a>
+            <Link className="wide" href="/find-your-setup">Plans</Link>
+            <Link className="login" href="/login">Log in ↗</Link>
           </div>
-          <div className="formpanel">
-            {status === "done" ? (
-              <div role="status"><div className="successmark">✓</div><div className="eyebrow">Your place is reserved</div><h2>You're on<br />the list.</h2><p>Thank you for joining ORBI. Look out for our first preview and your launch invitation.</p></div>
-            ) : (
-              <>
-                <div className="eyebrow">An invitation to something better</div>
-                <h2>Be part of<br />what&apos;s next.</h2>
-                <p>Join the waiting list for exclusive first looks, useful business insights and your invitation when ORBI. launches.</p>
-                <form onSubmit={submit}>
-                  <label className="field" htmlFor="orbi-first">First name</label>
-                  <input className="input" id="orbi-first" autoComplete="given-name" required maxLength={80} placeholder="Your first name" value={firstName} onChange={e => setFirstName(e.target.value)} />
-                  <label className="field" htmlFor="orbi-business">Business name (optional)</label>
-                  <input className="input" id="orbi-business" autoComplete="organization" maxLength={120} placeholder="Your business" value={businessName} onChange={e => setBusinessName(e.target.value)} />
-                  <label className="field" htmlFor="orbi-email">Email address</label>
-                  <input className="input" id="orbi-email" autoComplete="email" type="email" required placeholder="you@business.com" value={email} onChange={e => setEmail(e.target.value)} />
-                  <label className="checkbox"><input type="checkbox" required checked={consent} onChange={e => setConsent(e.target.checked)} /><span>I agree to receive ORBI. waiting-list and launch emails. I can unsubscribe at any time.</span></label>
-                  {status === "error" && <p className="error" role="alert">{message}</p>}
-                  <button className="submit" disabled={status === "loading"} type="submit">{status === "loading" ? "Joining…" : "Join the waiting list  ↗"}</button>
-                </form>
-              </>
-            )}
+        </nav>
+        <section className="hero">
+          <div>
+            <small>For small businesses and agencies</small>
+            <h1>Less admin.<br/><em>More orbit.</em></h1>
+            <p className="lead">From the first enquiry to the final invoice, run your client work, calendar and marketing in one place.</p>
+            <div className="actions">
+              <Link className="btn" href="/find-your-setup">Find my setup →</Link>
+              <a href={demo}>Request a demo</a>
+            </div>
+            <p className="hint">Choose your modules, then start your 14-day free trial.</p>
           </div>
+          <figure>
+            <div className="screen">
+              <div className="line"><small>ORBI. / Home</small>Studio Fern</div>
+              <h2>Good morning, Alex.</h2>
+              <div className="stats">
+                <div>Paid this month<strong>£6,420</strong></div>
+                <div>Projects<strong>8</strong></div>
+                <div>Tasks today<strong>3</strong></div>
+              </div>
+              <p className="todo">Today’s priorities</p>
+              <div className="line row">Send the spring proposal<span>09:30</span></div>
+              <div className="line row">Review campaign artwork<span>12:00</span></div>
+              <div className="line row">Follow up invoice #104<span>£480 due</span></div>
+            </div>
+            <figcaption>Illustrative workspace · Example data</figcaption>
+          </figure>
         </section>
-        <section className="below" aria-label="What ORBI brings together"><div><div className="eyebrow">One connected world</div><h3>Everything you need.<br />Nothing you don&apos;t.</h3></div><div className="modules">{modules.map(module => <span className="module" key={module}>{module} ↗</span>)}</div></section>
-        <footer className="footer"><span>© 2026 ORBI. All rights reserved.</span><span>Everything in your orbit.</span></footer>
       </div>
-    </main>
-  );
+    </div>
+    <section id="modules" className="wrap block">
+      <small>Build your workspace</small>
+      <h2>What does your week look like?</h2>
+      <p>Start with the work you do most. Choose the modules that earn their place.</p>
+      <div className="grid">{modules.map(([name,copy])=><article key={name}><h3>{name}</h3><p>{copy}</p></article>)}</div>
+      <Link href="/find-your-setup">Explore my setup and pricing →</Link>
+    </section>
+    <section id="agencies" className="dark agency block">
+      <div className="wrap">
+        <small>ORBI. Agencies</small>
+        <h2>More clients. <em>One login.</em></h2>
+        <p>Manage client relationships from a dedicated agency workspace. See which organisations you work with and which tools each client has shared with you.</p>
+        <a className="btn" href="mailto:hello@orbi-os.co.uk?subject=ORBI%20Agencies%20enquiry">Ask about agency access →</a>
+      </div>
+    </section>
+    <section className="wrap block">
+      <small>Getting started</small>
+      <h2>Before you move in.</h2>
+      <details><summary>How much does ORBI cost?</summary><p>Your price depends on your setup. <Link href="/find-your-setup">Explore the options</Link> and choose the tools you need before starting your trial.</p></details>
+      <details><summary>Can I see ORBI before deciding?</summary><p>Yes. Choose a setup to start a 14-day free trial, or <a href={demo}>request a walkthrough by email</a>.</p></details>
+      <details><summary>What if I already use other software?</summary><p><a href="mailto:hello@orbi-os.co.uk?subject=Moving%20to%20ORBI">Tell us what you use today</a> and what you want to bring across. We can discuss your options before you switch.</p></details>
+    </section>
+    <footer className="wrap"><span>© {new Date().getFullYear()} ORBI.</span><div className="actions"><a href={demo}>Contact</a><Link href="/login">Log in</Link><Link href="/find-your-setup">Find my setup →</Link></div></footer>
+  </main>;
 }
+

@@ -2437,9 +2437,9 @@ export default function CalendarPage() {
       ]
     );
 
-  const openManualBooking = async () => {
+  const openManualBooking = async (day: Date = selectedDay) => {
     setActiveTab("Calendar"); setManualOpen(true); setManualError(""); setManualSuccess("");
-    setManualForm({name:"", email:"", date:format(selectedDay,"yyyy-MM-dd"), time:"09:00", serviceId:"", meetingOption:bookingPage.location_type === "in_person" ? "in_person" : "online"});
+    setManualForm({name:"", email:"", date:format(day,"yyyy-MM-dd"), time:"09:00", serviceId:"", meetingOption:bookingPage.location_type === "in_person" ? "in_person" : "online"});
     setManualServices([]);
     if (!bookingPage.id || !bookingPageExists) { setManualError("Create and save your booking page first."); return; }
     setManualBusy(true);
@@ -4226,7 +4226,7 @@ export default function CalendarPage() {
               <button type="button" onClick={() => void syncCalendar()} disabled={isLoading} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60">
                 <RefreshCw size={16} aria-hidden="true" className={isLoading ? "animate-spin" : ""} />Refresh
               </button>
-              <button type="button" onClick={() => void openManualBooking()} className="rounded-xl bg-[#FFF9F0] px-5 py-3 text-sm font-bold text-[#103F33]">+ Manual booking</button>
+              <button type="button" onClick={() => void openManualBooking(new Date())} className="rounded-xl bg-[#FFF9F0] px-5 py-3 text-sm font-bold text-[#103F33]">+ Manual booking</button>
               <button type="button" onClick={() => { setActiveTab("Calendar"); openCreateEvent(new Date()); }} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#FFF9F0] px-6 py-3 text-sm font-bold text-[#103F33] shadow-lg shadow-black/10 transition hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
                 <Plus size={17} aria-hidden="true" />New event
               </button>
@@ -4640,7 +4640,8 @@ export default function CalendarPage() {
                 </h2>
               </div>
 
-              <div className="flex gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => void openManualBooking(new Date())} className="min-h-11 rounded-xl bg-[#103F33] px-4 text-sm font-semibold text-white">+ Manual booking</button>
                 <button
                   type="button"
                   onClick={() =>
@@ -4735,7 +4736,7 @@ export default function CalendarPage() {
                   <div className="border-b border-stone-200 bg-[#f7f8f4] p-5">
                     <div className="flex items-center justify-between gap-3">
                       <h3 className="font-semibold">{format(selectedDay, "EEEE d MMMM")} — appointments</h3>
-                      <div className="flex gap-2"><button type="button" onClick={() => openCreateEvent(selectedDay)} className="rounded-lg bg-stone-900 px-3 py-2 text-xs text-white">+ Add event</button><button type="button" onClick={() => setDayAgendaOpen(false)} aria-label="Close agenda"><X size={18}/></button></div>
+                      <div className="flex flex-wrap gap-2"><button type="button" onClick={() => void openManualBooking(selectedDay)} className="rounded-lg bg-[#103F33] px-3 py-2 text-xs font-semibold text-white">+ Manual booking</button><button type="button" onClick={() => openCreateEvent(selectedDay)} className="rounded-lg bg-stone-900 px-3 py-2 text-xs text-white">+ Add event</button><button type="button" onClick={() => setDayAgendaOpen(false)} aria-label="Close agenda"><X size={18}/></button></div>
                     </div>
                     <div className="mt-3 space-y-2">{getDayEvents(selectedDay).length ? getDayEvents(selectedDay).map(ev => <button key={ev.id} type="button" onClick={() => openEvent(ev)} className="block w-full rounded-lg border bg-white p-3 text-left text-sm">{ev.startAt ? format(ev.startAt, "HH:mm") : "All day"} · {ev.title || "Untitled"}</button>) : <p className="text-sm text-stone-500">No appointments for this day.</p>}</div>
                   </div>

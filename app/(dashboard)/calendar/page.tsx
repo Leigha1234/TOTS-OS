@@ -5555,13 +5555,13 @@ export default function CalendarPage() {
                     <button type="button" disabled={bookingStripeLoading || !currentProfile?.organisation_id} onClick={() => void refreshBookingStripe()} className="inline-flex items-center gap-2 rounded-xl border border-stone-200 px-5 py-3 text-sm font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-50"><RefreshCw size={17} className={bookingStripeLoading ? "animate-spin" : ""} /> Refresh status</button>
                   </div>
                   {bookingStripe?.connected && <p className="mt-4 text-xs text-stone-500">Connected account: {bookingStripe.account_id || "Unavailable"} · Payments: {bookingStripe.charges_enabled ? "Enabled" : "Pending"} · Payouts: {bookingStripe.payouts_enabled ? "Enabled" : "Pending"}</p>}
-                  <p className="mt-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Stripe connection is shared with Store. Booking deposits and online appointment payments are not enabled until secure booking checkout and webhook confirmation are implemented.</p>
+                  <p className="mt-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Stripe connection is shared with Store. Configure payment options in your appointment menu below.</p>
                 </section>
 
                 <section className="rounded-[2rem] border border-[#E1EAE2] bg-white p-6 md:p-8">
                   <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#446D59]">Payments &amp; deposits</p>
                   <h3 className="mt-2 text-2xl font-serif text-[#183E31]">Set your appointment price</h3>
-                  <p className="mt-2 text-sm text-[#52665B]">Prices and booking terms can be saved now. Deposit collection will be enabled after secure Stripe checkout and payment confirmation are installed.</p>
+                  <p className="mt-2 text-sm text-[#52665B]">Set prices and payment options per service in your appointment menu.</p>
                   <div className="mt-5 grid gap-4 md:grid-cols-2">
                     <label className="text-sm font-medium text-stone-700">Appointment price (£)
                       <div className="relative mt-2">
@@ -5592,7 +5592,7 @@ export default function CalendarPage() {
                   <label className="mt-5 block text-sm font-medium text-stone-700">Booking and cancellation terms
                     <textarea className="form-input mt-2 min-h-24" value={bookingPage.payment_policy} onChange={e => setBookingPage(p => ({...p, payment_policy: e.target.value}))} placeholder="e.g. Please give 24 hours notice to cancel." />
                   </label>
-                  <p className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-xs text-amber-900">Deposits and full payments are not live yet. Customers can still book without paying online.</p>
+                  <p className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-xs text-amber-900">Online payments require a connected Stripe account and configured booking webhook.</p>
                 </section>
 
                 <section className="rounded-[2rem] border border-stone-200 bg-white p-6 md:p-8">

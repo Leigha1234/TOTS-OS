@@ -25,7 +25,7 @@ interface PublicBookingService {
   description: string;
   duration_minutes: number;
   price_pence: number;
-  payment_rule: "none" | "fixed" | "percentage" | "full";
+  payment_rule: "none" | "fixed" | "percentage" | "full" | "in_person" | "choice";
   deposit_value: number;
 }
 
@@ -179,13 +179,14 @@ export default function BookingClient({
   const serviceDuration = selectedService?.duration_minutes ?? bookingPage.duration_minutes;
   // Each service controls its own charge and duration. The server recalculates all amounts.
   const serviceCheckoutNotReady = services.length > 0 && !selectedService;
+  const [payOnline, setPayOnline] = useState(false);
   const requiresPayment = selectedService
-    ? selectedService.payment_rule !== "none" && selectedService.price_pence > 0
+    ? (selectedService.payment_rule === "choice" ? payOnline : !["none", "in_person"].includes(selectedService.payment_rule)) && selectedService.price_pence > 0
     : bookingPage.payment_requirement === "full" || bookingPage.payment_requirement === "deposit";
   const paymentsTestEnabled = process.env.NEXT_PUBLIC_ORBI_BOOKING_PAYMENTS_TEST_MODE === "true";
   const price = selectedService?.price_pence ?? bookingPage.price_pence ?? 0;
   const dueNow = selectedService
-    ? selectedService.payment_rule === "full" ? price
+    ? ["full", "choice"].includes(selectedService.payment_rule) ? price
       : selectedService.payment_rule === "percentage" ? Math.ceil(price * selectedService.deposit_value / 100)
       : selectedService.payment_rule === "fixed" ? selectedService.deposit_value : 0
     : bookingPage.payment_requirement === "full" ? price
@@ -1011,7 +1012,7 @@ export default function BookingClient({
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {services.map((service) => {
               const due = service.payment_rule === "full" ? service.price_pence : service.payment_rule === "fixed" ? service.deposit_value : service.payment_rule === "percentage" ? Math.ceil(service.price_pence * service.deposit_value / 100) : 0;
-              return <button key={service.id} type="button" onClick={() => { setSelectedServiceId(service.id); setSelectedTime(""); }} className={`rounded-xl border p-4 text-left transition ${selectedServiceId === service.id ? "border-[#0F3D32] bg-emerald-50" : "border-stone-200 bg-white hover:border-[#0F3D32]"}`}>
+              return <button key={service.id} type="button" onClick={() => { setSelectedServiceId(service.id); setSelectedTime(""); setPayOnline(false); }} className={`rounded-xl border p-4 text-left transition ${selectedServiceId === service.id ? "border-[#0F3D32] bg-emerald-50" : "border-stone-200 bg-white hover:border-[#0F3D32]"}`}>
                 <span className="block font-semibold text-stone-900">{service.name}</span>
                 {service.description && <span className="mt-1 block text-xs text-stone-500">{service.description}</span>}
                 <span className="mt-2 block text-sm text-stone-700">{service.duration_minutes} min · {money(service.price_pence)}</span>
@@ -1019,7 +1020,7 @@ export default function BookingClient({
               </button>;
             })}
           </div>
-          <p className="mt-4 text-xs text-amber-800">Select a service to see its duration and payment requirement. Payment-enabled services require a configured test checkout.</p>
+          <p className="mt-4 text-xs text-amber-800">Select a service to see its duration and payment requirement. Choose your preferred payment method where available.</p>
         </section>
       )}
       <div className="grid gap-8 md:grid-cols-2">
@@ -1397,6 +1398,8 @@ export default function BookingClient({
             </p>
           )}
 
+          {selectedService?.payment_rule === "choice" && <fieldset className="rounded-xl border p-4 space-y-3"><legend>Choose how to pay</legend><label className="block"><input type="radio" checked={!payOnline} onChange={() => setPayOnline(false)} /> Pay at your appointment — {money(price)}</label><label className="block"><input type="radio" checked={payOnline} onChange={() => setPayOnline(true)} /> Pay online — {money(price)}</label></fieldset>}
+          {!requiresPayment && selectedService && price > 0 && <p className="text-sm">Pay at your appointment: {money(price)}</p>}
           {requiresPayment && (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
               <div className="flex justify-between"><span>Appointment total</span><strong>{money(price)}</strong></div>

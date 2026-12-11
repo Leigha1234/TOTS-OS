@@ -39,7 +39,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Select a valid service" }, { status: 400 });
     }
     const chosen = services?.find(s => s.id === serviceId);
-    if (chosen && chosen.payment_rule !== "none") {
+    if (chosen && !["none", "in_person", "choice"].includes(chosen.payment_rule)) {
       return NextResponse.json({ error: "This service requires online payment. Checkout integration is not enabled for services yet." }, { status: 409 });
     }
     const rpcName = chosen ? "create_public_service_booking" : "create_linked_public_booking";

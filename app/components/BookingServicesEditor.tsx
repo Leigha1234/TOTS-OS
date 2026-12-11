@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/auth";
 
-type Rule = "none" | "fixed" | "percentage" | "full";
+type Rule = "none" | "fixed" | "percentage" | "full" | "in_person" | "choice";
 type Service = {
   id: string;
   booking_page_id: string;
@@ -141,7 +141,9 @@ export default function BookingServicesEditor({ bookingPageId }: { bookingPageId
               <div className="font-semibold text-[#183E31]">{row.name}</div>
               <div className="text-xs text-stone-500">
                 {row.duration_minutes} min · {money(row.price_pence)} · {row.payment_rule === "none"
-                  ? "No payment"
+                  ? "No upfront payment"
+                  : row.payment_rule === "in_person" ? "Pay at appointment"
+                  : row.payment_rule === "choice" ? "Customer chooses"
                   : row.payment_rule === "full"
                     ? "Full payment"
                     : row.payment_rule === "fixed"
@@ -149,10 +151,12 @@ export default function BookingServicesEditor({ bookingPageId }: { bookingPageId
                       : `${row.deposit_value}% deposit`}
               </div>
             </div>
+            <div className="flex gap-2 items-center">
+            {row.price_pence > 0 && <select className="form-input" aria-label="Payment option" value={row.payment_rule} onChange={e => { const rule = e.target.value as Rule; if (["none","full","in_person","choice"].includes(rule)) void update(row, {payment_rule: rule, deposit_value: 0}); }}><option value="none">No upfront payment</option><option value="in_person">Pay at appointment</option><option value="choice">Customer chooses</option><option value="full">Pay online</option>{["fixed","percentage"].includes(row.payment_rule) && <option value={row.payment_rule}>Existing deposit</option>}</select>}
             <label className="text-xs flex items-center gap-2">
               <input type="checkbox" checked={row.is_active} onChange={(e) => void update(row, { is_active: e.target.checked })} />
               Active
-            </label>
+            </label></div>
           </div>
         ))}
       </div>
@@ -174,7 +178,9 @@ export default function BookingServicesEditor({ bookingPageId }: { bookingPageId
         <label className="text-sm">Payment rule
           <select className="form-input mt-2" value={draft.payment_rule}
             onChange={(e) => { setDraft((d) => ({ ...d, payment_rule: e.target.value as Rule, deposit_value: 0 })); setDepositInput(""); }}>
-            <option value="none">No payment</option>
+            <option value="none">No upfront payment</option>
+            <option value="in_person">Pay at appointment</option>
+            <option value="choice">Customer chooses</option>
             <option value="fixed">Fixed deposit</option>
             <option value="percentage">Percentage deposit</option>
             <option value="full">Full payment</option>

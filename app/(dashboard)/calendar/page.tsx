@@ -952,6 +952,12 @@ function cloneWindows(
 // ============================================================
 
 export default function CalendarPage() {
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualServices, setManualServices] = useState<{id:string; name:string; duration_minutes:number; price_pence:number; payment_rule:string}[]>([]);
+  const [manualForm, setManualForm] = useState({name:"", email:"", date:"", time:"09:00", serviceId:"", meetingOption:"in_person"});
+  const [manualBusy, setManualBusy] = useState(false);
+  const [manualError, setManualError] = useState("");
+  const [manualSuccess, setManualSuccess] = useState("");
   const [bookingStripe, setBookingStripe] = useState<{ connected: boolean; account_id: string | null; charges_enabled: boolean; payouts_enabled: boolean } | null>(null);
   const [bookingStripeLoading, setBookingStripeLoading] = useState(false);
   const [bookingStripeBusy, setBookingStripeBusy] = useState(false);
@@ -2430,6 +2436,38 @@ export default function CalendarPage() {
         bookingPage.availability,
       ]
     );
+
+  const openManualBooking = async () => {
+    setActiveTab("Calendar"); setManualOpen(true); setManualError(""); setManualSuccess("");
+    setManualForm({name:"", email:"", date:format(selectedDay,"yyyy-MM-dd"), time:"09:00", serviceId:"", meetingOption:bookingPage.location_type === "in_person" ? "in_person" : "online"});
+    setManualServices([]);
+    if (!bookingPage.id || !bookingPageExists) { setManualError("Create and save your booking page first."); return; }
+    setManualBusy(true);
+    try {
+      const {data,error} = await supabase.from("booking_services").select("id,name,duration_minutes,price_pence,payment_rule").eq("booking_page_id",bookingPage.id).eq("is_active",true).order("sort_order");
+      if(error) throw error;
+      setManualServices(data ?? []);
+      setManualForm(p => ({...p, serviceId:data?.[0]?.id ?? ""}));
+    } catch { setManualError("Unable to load services. Close and reopen this form to retry."); } finally {setManualBusy(false);}
+  };
+  const submitManualBooking = async () => {
+    setManualError(""); setManualSuccess("");
+    if (!bookingPage.id || !bookingPageExists || !manualForm.name.trim() || !manualForm.email.trim() || !manualForm.date || !manualForm.time) {setManualError("Complete all booking details first."); return;}
+    const service = manualServices.find(x=>x.id===manualForm.serviceId);
+    if (manualServices.length && !service) {setManualError("Select a service."); return;}
+    if (service && !["none","in_person","choice"].includes(service.payment_rule)) {setManualError("This service requires online payment. Use the public booking link."); return;}
+    const start = new Date(`${manualForm.date}T${manualForm.time}:00`);
+    if (!Number.isFinite(start.getTime())) {setManualError("Choose a valid date and time."); return;}
+    setManualBusy(true);
+    try {
+      const response = await fetch("/api/bookings/create", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({bookingPageId:bookingPage.id,customerName:manualForm.name.trim(),customerEmail:manualForm.email.trim(),startTime:start.toISOString(),meetingOption:manualForm.meetingOption,serviceId:service?.id ?? null})});
+      const result = await response.json();
+      if(!response.ok || !result.bookingId) throw new Error(result.error || "Unable to create booking");
+      setManualSuccess("Appointment booked. No online payment collected or customer confirmation email sent.");
+      setManualForm(p=>({...p,name:"",email:""}));
+      await syncCalendar();
+    } catch(e) {setManualError(e instanceof Error ? e.message : "Unable to create booking");} finally {setManualBusy(false);}
+  };
 
   const bookingLink =
     siteOrigin &&
@@ -4181,13 +4219,14 @@ export default function CalendarPage() {
           <div className="flex flex-col gap-7 lg:flex-row lg:items-end lg:justify-between">
             <div className="max-w-3xl">
               <p className="mb-3 text-[11px] font-bold uppercase tracking-[0.26em] text-[#C2D6C9]">Your business, in sync</p>
-              <h1 className="font-serif text-5xl leading-[1.05] tracking-tight text-[#FFF9F0] sm:text-6xl lg:text-[76px]">Your time. <span className="italic text-[#C6D9C8]">Beautifully organised.</span></h1>
+              <h1 className="font-serif text-3xl leading-tight tracking-tight text-[#FFF9F0] sm:text-4xl">Calendar &amp; bookings</h1>
               <p className="mt-5 max-w-xl text-sm leading-7 text-[#E0E9E1] sm:text-base">One place for appointments, events, availability and customer bookings — so nothing gets missed.</p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <button type="button" onClick={() => void syncCalendar()} disabled={isLoading} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60">
                 <RefreshCw size={16} aria-hidden="true" className={isLoading ? "animate-spin" : ""} />Refresh
               </button>
+              <button type="button" onClick={() => void openManualBooking()} className="rounded-xl bg-[#FFF9F0] px-5 py-3 text-sm font-bold text-[#103F33]">+ Manual booking</button>
               <button type="button" onClick={() => { setActiveTab("Calendar"); openCreateEvent(new Date()); }} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#FFF9F0] px-6 py-3 text-sm font-bold text-[#103F33] shadow-lg shadow-black/10 transition hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
                 <Plus size={17} aria-hidden="true" />New event
               </button>
@@ -4567,6 +4606,23 @@ export default function CalendarPage() {
             CALENDAR
         ==================================================== */}
 
+        {activeTab === "Calendar" && manualOpen && (
+          <section className="mb-6 rounded-2xl border border-[#E1EAE2] bg-white p-5">
+            <div className="flex items-center justify-between"><h2 className="text-xl font-semibold text-[#103F33]">Manual booking</h2><button type="button" disabled={manualBusy} onClick={()=>setManualOpen(false)} className="text-sm underline">Close</button></div>
+            <p className="mt-2 text-sm text-stone-500">Add an appointment for a customer. Times use your device's local timezone. Existing booking notice and payment rules apply.</p>
+            <form className="mt-4 grid gap-4 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();void submitManualBooking();}}>
+              <FormField label="Customer name"><input required className="form-input" value={manualForm.name} onChange={e=>setManualForm(p=>({...p,name:e.target.value}))}/></FormField>
+              <FormField label="Customer email"><input required type="email" className="form-input" value={manualForm.email} onChange={e=>setManualForm(p=>({...p,email:e.target.value}))}/></FormField>
+              <FormField label="Service"><select className="form-input" value={manualForm.serviceId} onChange={e=>setManualForm(p=>({...p,serviceId:e.target.value}))}>{!manualServices.length && <option value="">Default appointment ({bookingPage.duration_minutes} min)</option>}{manualServices.map(x=><option key={x.id} value={x.id}>{x.name} · {x.duration_minutes} min · £{(x.price_pence/100).toFixed(2)}</option>)}</select></FormField>
+              <FormField label="Location"><select className="form-input" value={manualForm.meetingOption} onChange={e=>setManualForm(p=>({...p,meetingOption:e.target.value}))}><option value="in_person">In person</option><option value="online">Online</option></select></FormField>
+              <FormField label="Date"><input required type="date" className="form-input" value={manualForm.date} onChange={e=>setManualForm(p=>({...p,date:e.target.value}))}/></FormField>
+              <FormField label="Time"><input required type="time" className="form-input" value={manualForm.time} onChange={e=>setManualForm(p=>({...p,time:e.target.value}))}/></FormField>
+              {manualError && <p role="alert" className="sm:col-span-2 text-sm text-red-700">{manualError}</p>}
+              {manualSuccess && <p role="status" className="sm:col-span-2 text-sm text-green-800">{manualSuccess}</p>}
+              <button disabled={manualBusy || !bookingPageExists} className="rounded-xl bg-[#103F33] px-5 py-3 text-sm font-bold text-white disabled:opacity-50">{manualBusy ? "Please wait…" : "Confirm appointment"}</button>
+            </form>
+          </section>
+        )}
         {activeTab ===
           "Calendar" && (
           <div className="space-y-6">
@@ -4915,14 +4971,11 @@ export default function CalendarPage() {
                   </p>
 
                   <h2 className="mt-1 text-3xl font-serif text-[#183E31]">
-                    Let customers book you
+                    Booking page settings
                   </h2>
 
                   <p className="mt-2 max-w-2xl text-sm leading-6 text-[#52665B]">
-                    Create a simple public
-                    booking page without
-                    giving customers access
-                    to your actual calendar.
+                    Manage your public booking link and services.
                   </p>
 
                   <div className="mt-8 grid grid-cols-1 gap-5 md:grid-cols-2">
@@ -5259,7 +5312,7 @@ export default function CalendarPage() {
                   </div>
                 </div>
 
-                {/* RULES */}
+                <details className="rounded-2xl border bg-white p-4"><summary className="cursor-pointer font-semibold text-[#103F33]">Advanced booking rules</summary>                {/* RULES */}
 
                 <div className="rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)] p-6 md:p-8">
                   <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#446D59]">
@@ -5469,6 +5522,7 @@ export default function CalendarPage() {
                   </div>
                 </div>
 
+</details>
                 {/* LIVE */}
 
                 <div className="rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)] p-6">
@@ -5518,7 +5572,7 @@ export default function CalendarPage() {
 
                 {bookingPage.id && <BookingServicesEditor bookingPageId={bookingPage.id} />}
 
-                <section className="rounded-[2rem] border border-[#E1EAE2] bg-white p-6 md:p-8">
+                <details className="rounded-2xl border bg-white p-4"><summary className="cursor-pointer font-semibold text-[#103F33]">Payments, Stripe &amp; sharing settings</summary>                <section className="rounded-[2rem] border border-[#E1EAE2] bg-white p-6 md:p-8">
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
                       <h3 className="text-2xl font-semibold text-stone-900">Stripe Connect</h3>
@@ -5538,7 +5592,7 @@ export default function CalendarPage() {
                     <button type="button" disabled={bookingStripeLoading || !currentProfile?.organisation_id} onClick={() => void refreshBookingStripe()} className="inline-flex items-center gap-2 rounded-xl border border-stone-200 px-5 py-3 text-sm font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-50"><RefreshCw size={17} className={bookingStripeLoading ? "animate-spin" : ""} /> Refresh status</button>
                   </div>
                   {bookingStripe?.connected && <p className="mt-4 text-xs text-stone-500">Connected account: {bookingStripe.account_id || "Unavailable"} · Payments: {bookingStripe.charges_enabled ? "Enabled" : "Pending"} · Payouts: {bookingStripe.payouts_enabled ? "Enabled" : "Pending"}</p>}
-                  <p className="mt-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Stripe connection is shared with Store. Configure payment options in your appointment menu below.</p>
+                  <p className="mt-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Stripe connection is shared with Store. Configure payment options in your appointment menu above.</p>
                 </section>
 
                 <section className="rounded-[2rem] border border-[#E1EAE2] bg-white p-6 md:p-8">
@@ -5587,6 +5641,7 @@ export default function CalendarPage() {
                 </section>
                 <SharingInvitations rows={sharingRows} busy={sharingBusy} error={sharingError} onRespond={respondShareInvite} onRefresh={() => void refreshSharing()} />
 
+</details>
                 {bookingError && (
                   <div className="rounded-xl border border-red-100 bg-red-50 p-4 text-xs text-red-600">
                     {

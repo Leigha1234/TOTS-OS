@@ -958,29 +958,23 @@ export default function CalendarPage() {
   const [bookingStripeError, setBookingStripeError] = useState<string | null>(null);
 
   const [overrideDate, setOverrideDate] = useState("");
-  const [overrideStart, setOverrideStart] = useState("15:00");
-  const [overrideEnd, setOverrideEnd] = useState("17:00");
+  const [overrideWindows, setOverrideWindows] = useState<AvailabilityWindow[]>([{ ...DEFAULT_WINDOW }]);
   const [overrideError, setOverrideError] = useState<string | null>(null);
+  const [availabilityView, setAvailabilityView] = useState<"weekly" | "dates">("weekly");
 
   const saveDateOverride = () => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(overrideDate)) {
       setOverrideError("Choose a date first.");
       return;
     }
-    if (timeToMinutes(overrideEnd) <= timeToMinutes(overrideStart)) {
-      setOverrideError("End time must be later than start time.");
+    const windows = [...overrideWindows].sort((a, b) => a.start.localeCompare(b.start));
+    if (windows.some((w, i) => w.end <= w.start || (i > 0 && windows[i - 1].end > w.start))) {
+      setOverrideError("Choose valid, non-overlapping time windows.");
       return;
     }
-    setBookingPage(previous => ({
-      ...previous,
-      availability: {
-        ...previous.availability,
-        [overrideDate]: [{ start: overrideStart, end: overrideEnd }],
-      },
-    }));
+    setBookingPage(previous => ({ ...previous, availability: { ...previous.availability, [overrideDate]: windows } }));
     setBookingSaved(false);
     setOverrideError(null);
-    setOverrideDate("");
   };
 
   // ==========================================================
@@ -3726,10 +3720,7 @@ export default function CalendarPage() {
         ) => ({
           ...previous,
 
-          availability:
-            cloneAvailability(
-              DEFAULT_BOOKING_PAGE.availability
-            ),
+          availability: { ...previous.availability, ...cloneAvailability(DEFAULT_BOOKING_PAGE.availability) },
         })
       );
     };
@@ -3743,6 +3734,7 @@ export default function CalendarPage() {
           ...previous,
 
           availability: {
+            ...previous.availability,
             mon: [],
             tue: [],
             wed: [],
@@ -3853,7 +3845,7 @@ export default function CalendarPage() {
 
       if (
         activeDays ===
-        0
+        0 && !Object.entries(bookingPage.availability).some(([key, windows]) => /^\d{4}-\d{2}-\d{2}$/.test(key) && windows.length > 0)
       ) {
         return "Choose at least one available day.";
       }
@@ -5691,6 +5683,14 @@ export default function CalendarPage() {
         {activeTab ===
           "Availability" && (
           <div className="space-y-6">
+            <div className="grid gap-3 sm:grid-cols-2">
+              {([ ["weekly", "Weekly hours", "Repeat the same hours every week."], ["dates", "Individual dates", "Set different hours for any specific day."] ] as const).map(([key, title, description]) => (
+                <button key={key} type="button" onClick={() => setAvailabilityView(key)} aria-pressed={availabilityView === key} className={`rounded-2xl border p-5 text-left ${availabilityView === key ? "border-[#103F33] bg-[#E5F0EC]" : "border-[#E1E8E1] bg-white"}`}>
+                  <strong className="text-[#183E31]">{title}</strong><p className="mt-1 text-sm text-[#52665B]">{description}</p>
+                </button>
+              ))}
+            </div>
+            {availabilityView === "weekly" && <>
             <div className="rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)] p-6 md:p-8">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
                 <div>
@@ -5729,7 +5729,7 @@ export default function CalendarPage() {
                     }
                     className="rounded-xl border border-[#E1E8E1] bg-white px-4 py-3 text-[11px] font-bold uppercase tracking-[0.12em] text-[#60746A]"
                   >
-                    Clear
+                    Clear weekly hours
                   </button>
                 </div>
               </div>
@@ -5993,49 +5993,35 @@ export default function CalendarPage() {
               )}
             </div>
 
-            <section className="rounded-[1.75rem] border border-[#DCE8DF] bg-white p-6 md:p-8 space-y-5">
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#446D59]">One-off changes</p>
-                <h3 className="mt-2 text-2xl font-serif text-[#183E31]">Different hours on a specific date?</h3>
-                <p className="mt-2 text-sm text-[#52665B]">Override your usual weekly hours for one day, or mark it unavailable. For example, 28 November: 3pm–5pm instead of 9am–5pm.</p>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-3">
-                <label className="text-xs font-semibold text-[#183E31]">Date
-                  <input type="date" value={overrideDate} onChange={e => setOverrideDate(e.target.value)} className="mt-2 w-full rounded-xl border border-[#DCE8DF] bg-white p-3" />
-                </label>
-                <label className="text-xs font-semibold text-[#183E31]">From
-                  <select value={overrideStart} onChange={e => setOverrideStart(e.target.value)} className="mt-2 w-full rounded-xl border border-[#DCE8DF] bg-white p-3">{TIME_OPTIONS.map(t => <option key={t} value={t}>{t}</option>)}</select>
-                </label>
-                <label className="text-xs font-semibold text-[#183E31]">Until
-                  <select value={overrideEnd} onChange={e => setOverrideEnd(e.target.value)} className="mt-2 w-full rounded-xl border border-[#DCE8DF] bg-white p-3">{TIME_OPTIONS.map(t => <option key={t} value={t}>{t}</option>)}</select>
-                </label>
-              </div>
-              {overrideError && <p className="text-xs text-red-600">{overrideError}</p>}
+            </>}
+            {availabilityView === "dates" && <section className="rounded-[1.75rem] border border-[#DCE8DF] bg-white p-6 md:p-8 space-y-5">
+              <h3 className="text-2xl font-serif text-[#183E31]">Individual daily hours</h3>
+              <p className="text-sm text-[#52665B]">Specific dates take priority over weekly hours. For a completely flexible schedule, clear your weekly hours first, then add only the dates you want to open.</p>
+              <label className="block text-xs font-semibold">Choose a date
+                <input type="date" value={overrideDate} onChange={e => {
+                  const date = e.target.value;
+                  setOverrideDate(date); setOverrideError(null);
+                  const day = date ? WEEK_DAYS[(new Date(date + "T12:00:00").getDay() + 6) % 7].key : "mon";
+                  setOverrideWindows((bookingPage.availability[date] ?? bookingPage.availability[day] ?? []).map(w => ({ ...w })));
+                }} className="form-input mt-2" />
+              </label>
+              {overrideWindows.map((window, index) => <div key={index} className="flex flex-wrap items-end gap-3">
+                {(["start", "end"] as const).map(field => <label key={field} className="flex-1 text-xs font-semibold">{field === "start" ? "From" : "Until"}<input type="time" step={600} value={window[field]} onChange={e => setOverrideWindows(prev => prev.map((w, i) => i === index ? { ...w, [field]: snapTimeStringToTen(e.target.value) } : w))} className="form-input mt-2" /></label>)}
+                <button type="button" onClick={() => setOverrideWindows(prev => prev.filter((_, i) => i !== index))} className="p-3 text-red-600" aria-label="Remove time window"><X size={16} /></button>
+              </div>)}
+              {!overrideWindows.length && <p className="text-sm text-stone-500">Unavailable all day</p>}
+              {overrideError && <p role="alert" className="text-xs text-red-600">{overrideError}</p>}
               <div className="flex flex-wrap gap-3">
-                <button type="button" onClick={saveDateOverride} className="rounded-xl bg-[#103F33] px-5 py-3 text-xs font-bold text-white">Add date override</button>
-                <button type="button" disabled={!overrideDate} onClick={() => {
-                  if (!overrideDate) return;
-                  setBookingPage(previous => ({ ...previous, availability: { ...previous.availability, [overrideDate]: [] } }));
-                  setBookingSaved(false); setOverrideDate(""); setOverrideError(null);
-                }} className="rounded-xl border border-[#DCE8DF] px-5 py-3 text-xs font-bold text-[#183E31] disabled:opacity-50">Block this date</button>
+                <button type="button" onClick={() => setOverrideWindows(prev => [...prev, { ...DEFAULT_WINDOW }])} className="rounded-xl border px-4 py-3 text-xs font-bold">+ Add hours</button>
+                <button type="button" disabled={!overrideDate} onClick={saveDateOverride} className="rounded-xl bg-[#103F33] px-4 py-3 text-xs font-bold text-white disabled:opacity-50">Apply date hours</button>
+                <button type="button" disabled={!overrideDate} onClick={() => { setOverrideWindows([]); setBookingPage(prev => ({ ...prev, availability: { ...prev.availability, [overrideDate]: [] } })); setBookingSaved(false); setOverrideError(null); }} className="rounded-xl border px-4 py-3 text-xs font-bold disabled:opacity-50">Block date</button>
               </div>
-              <div className="space-y-2">
-                {Object.entries(bookingPage.availability).filter(([key]) => /^\d{4}-\d{2}-\d{2}$/.test(key)).sort(([a], [b]) => a.localeCompare(b)).map(([date, windows]) => (
-                  <div key={date} className="flex items-center justify-between gap-3 rounded-xl bg-stone-50 p-4 text-sm">
-                    <span><strong>{date}</strong> — {windows.length ? windows.map(w => `${w.start}–${w.end}`).join(", ") : "Unavailable all day"}</span>
-                    <button type="button" className="text-xs font-semibold text-red-600" onClick={() => {
-                      setBookingPage(previous => {
-                        const availability = { ...previous.availability };
-                        delete availability[date];
-                        return { ...previous, availability };
-                      });
-                      setBookingSaved(false);
-                    }}>Remove</button>
-                  </div>
-                ))}
-              </div>
-              <p className="text-xs text-[#60746A]">Click Save Availability below to save changes. The public booking slot generator must also read date overrides for these hours to affect customer bookings.</p>
-            </section>
+              {Object.entries(bookingPage.availability).filter(([key]) => /^\d{4}-\d{2}-\d{2}$/.test(key)).sort(([a], [b]) => a.localeCompare(b)).map(([date, windows]) => <div key={date} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-stone-50 p-4 text-sm">
+                <span><strong>{date}</strong> — {windows.length ? windows.map(w => `${w.start}–${w.end}`).join(", ") : "Unavailable all day"}</span>
+                <div className="flex gap-3"><button type="button" className="text-xs font-semibold" onClick={() => { setOverrideDate(date); setOverrideWindows(windows.map(w => ({ ...w }))); setOverrideError(null); }}>Edit</button><button type="button" className="text-xs text-red-600" onClick={() => { setBookingPage(prev => { const availability = { ...prev.availability }; delete availability[date]; return { ...prev, availability }; }); setBookingSaved(false); if (overrideDate === date) { setOverrideDate(""); setOverrideWindows([]); } }}>Remove override</button></div>
+              </div>)}
+              <p className="text-xs text-[#60746A]">Apply each date, then click Save Availability below. Removing an override restores the usual weekly hours.</p>
+            </section>}
 
             {bookingError && (
               <div className="rounded-xl border border-red-100 bg-red-50 p-4 text-xs text-red-600">

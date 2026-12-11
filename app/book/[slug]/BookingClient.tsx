@@ -416,10 +416,7 @@ export default function BookingClient({
             );
 
         if (
-          bookingPage
-            .availability?.[
-            day
-          ]?.length
+          (bookingPage.availability?.[`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`] ?? bookingPage.availability?.[day])?.length
         ) {
           const year =
             date.getFullYear();
@@ -490,10 +487,7 @@ export default function BookingClient({
         string[] = [];
 
       const ranges =
-        bookingPage
-          .availability?.[
-          day
-        ] || [];
+        bookingPage.availability?.[selectedDate] ?? bookingPage.availability?.[day] ?? [];
 
       const now =
         Date.now();

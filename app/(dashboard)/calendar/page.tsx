@@ -963,11 +963,7 @@ export default function CalendarPage() {
   const [availabilityView, setAvailabilityView] = useState<"weekly" | "dates">("weekly");
   const [availabilityMonth, setAvailabilityMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const selectAvailabilityMode = (mode: "weekly" | "dates") => {
-    if (mode === availabilityView) return;
-    const opposite = Object.entries(bookingPage.availability).some(([key, windows]) => mode === "dates" ? !/^\d{4}-\d{2}-\d{2}$/.test(key) && windows.length : /^\d{4}-\d{2}-\d{2}$/.test(key));
-    if (opposite && !window.confirm("Switch availability mode? Hours from the other mode will be removed when you save.")) return;
-    setBookingPage(prev => ({ ...prev, availability: Object.fromEntries(Object.entries(prev.availability).filter(([key]) => mode === "dates" ? /^\d{4}-\d{2}-\d{2}$/.test(key) : !/^\d{4}-\d{2}-\d{2}$/.test(key)).concat(mode === "dates" ? WEEK_DAYS.map(day => [day.key, []] as [string, AvailabilityWindow[]]) : [])) }));
-    setAvailabilityView(mode); setOverrideDate(""); setOverrideWindows([]); setOverrideError(null); setBookingSaved(false);
+    setAvailabilityView(mode); setOverrideDate(""); setOverrideWindows([]); setOverrideError(null);
   };
 
   const saveDateOverride = () => {
@@ -3762,8 +3758,7 @@ export default function CalendarPage() {
 
   const validateAvailability =
     () => {
-      let activeDays =
-        0;
+
 
       for (
         const day of
@@ -3775,12 +3770,7 @@ export default function CalendarPage() {
             day.key
           ] || [];
 
-        if (
-          windows.length
-        ) {
-          activeDays +=
-            1;
-        }
+
 
         for (
           let i =
@@ -3850,13 +3840,6 @@ export default function CalendarPage() {
             }
           }
         }
-      }
-
-      if (
-        activeDays ===
-        0 && !Object.entries(bookingPage.availability).some(([key, windows]) => /^\d{4}-\d{2}-\d{2}$/.test(key) && windows.length > 0)
-      ) {
-        return "Choose at least one available day.";
       }
 
       return null;
@@ -5693,7 +5676,7 @@ export default function CalendarPage() {
           "Availability" && (
           <div className="space-y-6">
             <div className="grid gap-3 sm:grid-cols-2">
-              {([ ["weekly", "Weekly hours", "Repeat the same hours every week."], ["dates", "Flexible monthly hours", "Choose your available dates on a monthly calendar."] ] as const).map(([key, title, description]) => (
+              {([ ["weekly", "Weekly hours", "Set your recurring hours."], ["dates", "Monthly calendar", "Edit or block individual dates without changing weekly hours."] ] as const).map(([key, title, description]) => (
                 <button key={key} type="button" onClick={() => selectAvailabilityMode(key)} aria-pressed={availabilityView === key} className={`rounded-2xl border p-5 text-left ${availabilityView === key ? "border-[#103F33] bg-[#E5F0EC]" : "border-[#E1E8E1] bg-white"}`}>
                   <strong className="text-[#183E31]">{title}</strong><p className="mt-1 text-sm text-[#52665B]">{description}</p>
                 </button>
@@ -6005,7 +5988,7 @@ export default function CalendarPage() {
             </>}
             {availabilityView === "dates" && <section className="rounded-[1.75rem] border border-[#DCE8DF] bg-white p-6 md:p-8 space-y-5">
               <h3 className="text-2xl font-serif text-[#183E31]">Individual daily hours</h3>
-              <p className="text-sm text-[#52665B]">Select a date to set its hours. Dates without hours are unavailable.</p>
+              <p className="text-sm text-[#52665B]">Weekly hours appear automatically. Select any date to change its hours or close it for that day only.</p>
               <div className="flex items-center justify-between gap-3">
                 <button type="button" aria-label="Previous month" className="rounded-xl border px-4 py-2" onClick={() => setAvailabilityMonth(m => new Date(m.getFullYear(), m.getMonth()-1, 1))}>‹</button>
                 <h4 className="font-semibold text-[#183E31]">{availabilityMonth.toLocaleDateString("en-GB", { month: "long", year: "numeric" })}</h4>
@@ -6016,9 +5999,11 @@ export default function CalendarPage() {
                 {Array.from({length: (availabilityMonth.getDay()+6)%7}, (_, i) => <div key={`blank-${i}`} />)}
                 {Array.from({length: new Date(availabilityMonth.getFullYear(), availabilityMonth.getMonth()+1, 0).getDate()}, (_, i) => {
                   const date = `${availabilityMonth.getFullYear()}-${String(availabilityMonth.getMonth()+1).padStart(2,"0")}-${String(i+1).padStart(2,"0")}`;
-                  const windows = bookingPage.availability[date] ?? [];
-                  return <button key={date} type="button" aria-pressed={overrideDate === date} aria-label={`${date}, ${windows.length ? windows.map(w => `${w.start} to ${w.end}`).join(", ") : "Unavailable"}`} onClick={() => { setOverrideDate(date); setOverrideWindows(windows.length ? windows.map(w => ({...w})) : [{...DEFAULT_WINDOW}]); setOverrideError(null); }} className={`min-h-16 rounded-lg border p-1 text-left sm:min-h-24 sm:p-2 ${overrideDate === date ? "ring-2 ring-[#103F33]" : ""} ${windows.length ? "bg-[#E5F0EC] border-[#8BAF9D] text-[#103F33]" : "bg-stone-50 border-stone-200 text-stone-500"}`}>
-                    <span className="block text-sm font-bold">{i+1}</span>
+                  const weekday = WEEK_DAYS[(new Date(availabilityMonth.getFullYear(), availabilityMonth.getMonth(), i+1).getDay()+6)%7].key;
+                  const custom = Object.prototype.hasOwnProperty.call(bookingPage.availability, date);
+                  const windows = bookingPage.availability[date] ?? bookingPage.availability[weekday] ?? [];
+                  return <button key={date} type="button" aria-pressed={overrideDate === date} aria-label={`${date}, ${windows.length ? windows.map(w => `${w.start} to ${w.end}`).join(", ") : "Unavailable"}`} onClick={() => { setOverrideDate(date); setOverrideWindows(windows.map(w => ({...w}))); setOverrideError(null); }} className={`min-h-16 rounded-lg border p-1 text-left sm:min-h-24 sm:p-2 ${overrideDate === date ? "ring-2 ring-[#103F33]" : ""} ${windows.length ? "bg-[#E5F0EC] border-[#8BAF9D] text-[#103F33]" : "bg-stone-50 border-stone-200 text-stone-500"}`}>
+                    <span className="block text-sm font-bold">{i+1}</span>{custom && <span className="block text-[9px] font-semibold">Override</span>}
                     {windows.length ? <><span className="block text-[10px] sm:hidden">Open</span><span className="hidden sm:block text-[10px]">{windows.map(w => `${w.start}–${w.end}`).join(", ")}</span></> : <span className="hidden sm:block text-[10px]">Closed</span>}
                   </button>;
                 })}
@@ -6035,9 +6020,10 @@ export default function CalendarPage() {
                 <button type="button" onClick={() => setOverrideWindows(prev => [...prev, { ...DEFAULT_WINDOW }])} className="rounded-xl border px-4 py-3 text-xs font-bold">+ Add hours</button>
                 <button type="button" disabled={!overrideDate} onClick={saveDateOverride} className="rounded-xl bg-[#103F33] px-4 py-3 text-xs font-bold text-white disabled:opacity-50">Apply date hours</button>
                 <button type="button" disabled={!overrideDate} onClick={() => { setOverrideWindows([]); setBookingPage(prev => ({ ...prev, availability: { ...prev.availability, [overrideDate]: [] } })); setBookingSaved(false); setOverrideError(null); }} className="rounded-xl border px-4 py-3 text-xs font-bold disabled:opacity-50">Block date</button>
+                <button type="button" onClick={() => { const weekday = WEEK_DAYS[(new Date(overrideDate + "T12:00:00").getDay()+6)%7].key; setOverrideWindows(cloneWindows(bookingPage.availability[weekday] ?? [])); setBookingPage(prev => { const availability = {...prev.availability}; delete availability[overrideDate]; return {...prev, availability}; }); setBookingSaved(false); setOverrideError(null); }} className="rounded-xl border px-4 py-3 text-xs font-bold">Restore weekly hours</button>
               </div>
               </div>}
-              <p className="text-xs text-[#60746A]">Green dates are available. Apply hours for each selected date, then click Save Availability below.</p>
+              <p className="text-xs text-[#60746A]">Green dates are available. Overrides replace weekly hours for that date only. Click Save Availability below to publish changes.</p>
             </section>}
 
             {bookingError && (

@@ -47,6 +47,8 @@ type LegacySubscriptionTier =
 type ModuleKey =
   | "core"
   | "clientsProjects"
+  | "clientsBookings"
+  | "agencies"
   | "finance"
   | "social"
   | "email"
@@ -104,37 +106,15 @@ const MODULE_ORDER:
   ModuleKey[] = [
     "core",
     "clientsProjects",
+    "clientsBookings",
+    "agencies",
     "finance",
     "social",
     "email",
     "store",
   ];
 
-const MODULE_BUNDLE_PRICES: Record<
-  number,
-  number
-> = {
-  0:
-    0,
-
-  1:
-    29,
-
-  2:
-    55,
-
-  3:
-    79,
-
-  4:
-    99,
-
-  5:
-    119,
-
-  6:
-    139,
-};
+const MODULE_BUNDLE_PRICES: Record<number, number> = {0:0,1:20,2:40,3:60,4:80,5:100,6:120,7:120};
 
 const TEAM_MEMBER_PRICE =
   19.95;
@@ -156,7 +136,7 @@ const MODULES:
         "Your everyday business workspace.",
 
       price:
-        29,
+        0,
 
       icon:
         ContactRound,
@@ -165,7 +145,7 @@ const MODULES:
         "Dashboard",
         "Tasks & planning",
         "Notes & business workspace",
-        "Calendar",
+        "CRM & contacts",
         "Core business tools",
       ],
     },
@@ -181,7 +161,7 @@ const MODULES:
         "Run client work from first contact to delivery.",
 
       price:
-        29,
+        20,
 
       icon:
         FolderKanban,
@@ -195,6 +175,8 @@ const MODULES:
       ],
     },
 
+    { key: "clientsBookings", name: "Clients & Bookings", description: "Manage appointments and client bookings.", price: 20, icon: ContactRound, features: ["Calendar", "Booking website", "Services & availability", "Online and in-person payments"] },
+    { key: "agencies", name: "ORBI Agencies", description: "Manage client organisations in one workspace.", price: 20, icon: FolderKanban, features: ["5 client organisations", "1 agency staff seat", "Client workspace access"] },
     {
       key:
         "finance",
@@ -206,7 +188,7 @@ const MODULES:
         "Keep the money side of your business organised.",
 
       price:
-        29,
+        20,
 
       icon:
         BarChart3,
@@ -231,7 +213,7 @@ const MODULES:
         "Plan and manage your social content in one place.",
 
       price:
-        29,
+        20,
 
       icon:
         Share2,
@@ -256,7 +238,7 @@ const MODULES:
         "Create campaigns and stay connected with your audience.",
 
       price:
-        29,
+        20,
 
       icon:
         Mail,
@@ -281,7 +263,7 @@ const MODULES:
         "Manage products, orders and customers.",
 
       price:
-        29,
+        20,
 
       icon:
         ShoppingBag,
@@ -891,7 +873,7 @@ export default function ManageSubscription() {
           const uniqueModules =
             Array.from(
               new Set(
-                loadedModules,
+                ["core" as ModuleKey, ...loadedModules],
               ),
             );
 
@@ -939,6 +921,7 @@ export default function ManageSubscription() {
     moduleKey:
       ModuleKey,
   ) {
+    if (moduleKey === "core") return;
     setSelectedModules(
       (
         current,
@@ -968,11 +951,10 @@ export default function ManageSubscription() {
   // ==========================================================
 
   const moduleCount =
-    selectedModules.length;
+    selectedModules.filter(key => key !== "core").length;
 
   const isComplete =
-    moduleCount ===
-    MODULE_ORDER.length;
+    moduleCount >= 6;
 
   const packageType:
     BillingPackage =
@@ -1029,137 +1011,14 @@ export default function ManageSubscription() {
     initialTeamMembersCount !==
       teamMembersCount;
 
-  const canCheckout =
-    moduleCount >
-      0 &&
-    setupChanged &&
-    !isProcessing;
+  const canCheckout = false;
 
   // ==========================================================
   // CHECKOUT
   // ==========================================================
 
   async function handleCheckout() {
-    if (
-      isProcessing
-    ) {
-      return;
-    }
-
-    if (
-      selectedModules.length ===
-      0
-    ) {
-      toast.error(
-        "Choose at least one ORBI. module.",
-      );
-
-      return;
-    }
-
-    if (
-      !organisationId
-    ) {
-      toast.error(
-        "Your organisation could not be found.",
-      );
-
-      return;
-    }
-
-    setIsProcessing(
-      true,
-    );
-
-    try {
-      const checkoutPayload = {
-        billingModel:
-          "modular",
-
-        package:
-          packageType,
-
-        modules:
-          isComplete
-            ? MODULE_ORDER
-            : selectedModules,
-
-        aiTier:
-          isComplete
-            ? "starter"
-            : selectedAiTier,
-
-        additionalSeats:
-          teamMembersCount,
-
-        source:
-          "billing",
-      };
-
-      const response =
-        await fetch(
-          "/api/pay/stripe/checkout",
-          {
-            method:
-              "POST",
-
-            headers: {
-              "Content-Type":
-                "application/json",
-            },
-
-            body:
-              JSON.stringify(
-                checkoutPayload,
-              ),
-          },
-        );
-
-      const data =
-        await response
-          .json()
-          .catch(
-            () => ({}),
-          );
-
-      if (
-        !response.ok
-      ) {
-        throw new Error(
-          data.error ||
-            "Unable to create Stripe checkout session.",
-        );
-      }
-
-      if (
-        !data.url
-      ) {
-        throw new Error(
-          "Stripe checkout URL was not returned.",
-        );
-      }
-
-      window.location.href =
-        data.url;
-    } catch (
-      error
-    ) {
-      console.error(
-        "Checkout failed:",
-        error,
-      );
-
-      toast.error(
-        error instanceof
-          Error
-          ? error.message
-          : "Checkout failed.",
-      );
-
-      setIsProcessing(
-        false,
-      );
-    }
+    toast.error("Subscription changes are temporarily unavailable while billing is updated.");
   }
 
   // ==========================================================
@@ -1248,7 +1107,7 @@ export default function ManageSubscription() {
                 ? "Current Setup"
                 : isComplete
                   ? "Choose Complete"
-                  : "Update Subscription"}
+                  : "Billing update in progress"}
           </button>
 
         </header>
@@ -1271,9 +1130,9 @@ export default function ManageSubscription() {
           <p className="mt-5 max-w-3xl text-sm leading-7 text-stone-500">
             Choose your modules and
             ORBI. automatically applies
-            the best module bundle price.
+            £20 per paid module, with Core free forever.
             Add Clarity AI if you want it,
-            or choose all six modules for
+            or choose six paid modules to unlock all seven with
             ORBI. Complete.
           </p>
 
@@ -1331,45 +1190,44 @@ export default function ManageSubscription() {
               count:
                 1,
               price:
-                29,
+                20,
             },
             {
               count:
                 2,
               price:
-                55,
+                40,
             },
             {
               count:
                 3,
               price:
-                79,
+                60,
             },
             {
               count:
                 4,
               price:
-                99,
+                80,
             },
             {
               count:
                 5,
               price:
-                119,
+                100,
             },
             {
               count:
                 6,
               price:
-                139,
+                120,
             },
           ].map(
             (
               bundle,
             ) => {
               const active =
-                moduleCount ===
-                bundle.count;
+                (bundle.count === 6 ? isComplete : moduleCount === bundle.count);
 
               return (
                 <div
@@ -1468,9 +1326,7 @@ export default function ManageSubscription() {
                 module,
               ) => {
                 const selected =
-                  selectedModules.includes(
-                    module.key,
-                  );
+                  (isComplete || module.key === "core" || selectedModules.includes(module.key));
 
                 const currentlyOwned =
                   currentModules.includes(
@@ -1573,11 +1429,7 @@ export default function ManageSubscription() {
                     </div>
 
                     <p className="text-[9px] font-black uppercase tracking-[0.18em] text-stone-400">
-                      £
-                      {
-                        module.price
-                      }{" "}
-                      individually
+                      {module.price === 0 ? "Free forever" : `£${module.price} / month`}
                     </p>
 
                     <h3 className="mt-2 font-serif text-3xl italic text-stone-900">
@@ -1654,11 +1506,11 @@ export default function ManageSubscription() {
                   </p>
 
                   <h3 className="mt-2 font-serif text-3xl italic">
-                    Everything. £139/month.
+                    Everything. £120/month.
                   </h3>
 
                   <p className="mt-2 max-w-2xl text-xs leading-6 text-stone-400">
-                    All six ORBI.
+                    All seven ORBI.
                     modules plus Clarity
                     AI Starter are included
                     in Complete.
@@ -1671,7 +1523,7 @@ export default function ManageSubscription() {
               <div className="text-left md:text-right">
 
                 <p className="font-serif text-4xl italic">
-                  £139
+                  £120
                 </p>
 
                 <p className="text-[9px] font-bold uppercase tracking-wide text-stone-400">
@@ -1970,8 +1822,7 @@ export default function ManageSubscription() {
               {moduleCount ===
               0 ? (
                 <p className="mt-3 font-serif text-2xl italic text-white">
-                  Choose at least one
-                  module to continue.
+                  Core — free forever.
                 </p>
               ) : (
                 <>
@@ -1988,7 +1839,7 @@ export default function ManageSubscription() {
 
                   <div className="mt-5 flex flex-wrap gap-2">
 
-                    {selectedModules.map(
+                    {(isComplete ? MODULE_ORDER : selectedModules).map(
                       (
                         moduleKey,
                       ) => {
@@ -2145,9 +1996,9 @@ export default function ManageSubscription() {
                 ) : currentLegacyTier &&
                   billingModel !==
                     "modular" ? (
-                  "Move to Modular Pricing"
+                  "Billing update in progress"
                 ) : (
-                  "Update Subscription"
+                  "Billing update in progress"
                 )}
               </button>
 
@@ -2162,10 +2013,7 @@ export default function ManageSubscription() {
         ================================================== */}
 
         <p className="mx-auto mt-6 max-w-3xl text-center text-[10px] leading-5 text-stone-400">
-          Your price is calculated
-          securely on the server. Module
-          bundle discounts are applied
-          automatically.
+          New pricing preview. Subscription changes are temporarily unavailable while Stripe billing is updated.
         </p>
 
       </div>

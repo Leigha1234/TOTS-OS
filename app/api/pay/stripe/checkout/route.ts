@@ -1535,7 +1535,7 @@ export async function POST(
           metadata,
 
           subscription_data: {
-            trial_period_days: 14,
+            
             metadata,
           },
         });

@@ -4,6 +4,7 @@ import {
 } from "next/server";
 
 import Stripe from "stripe";
+import { quoteModules, MODULE_LABELS, stripeLookupKey, AI_PRICES } from "@/lib/billing-v3";
 
 import {
   createServerClient,
@@ -93,6 +94,8 @@ const stripe =
 
 type ModuleKey =
   | "core"
+  | "clientsBookings"
+  | "agencies"
   | "clientsProjects"
   | "finance"
   | "social"
@@ -148,7 +151,7 @@ type BillingSelection = {
     boolean;
 
   billingVersion:
-    "v2";
+    "v3";
 };
 
 type ExistingSubscriptionRow = {
@@ -203,12 +206,14 @@ type AdminSupabaseClient =
 // ============================================================
 
 const COMPLETE_PRICE =
-  13900;
+  12000;
 
 const MODULE_ORDER:
   ModuleKey[] = [
     "core",
     "clientsProjects",
+    "clientsBookings",
+    "agencies",
     "finance",
     "social",
     "email",
@@ -221,22 +226,24 @@ const MODULE_LOOKUP_KEYS:
     string
   > = {
     core:
-      "tots_v2_core_monthly",
+      "tots_v3_core_monthly",
+    clientsBookings: "tots_v3_clientsBookings_monthly",
+    agencies: "tots_v3_agencies_monthly",
 
     clientsProjects:
-      "tots_v2_clientsProjects_monthly",
+      "tots_v3_clientsProjects_monthly",
 
     finance:
-      "tots_v2_finance_monthly",
+      "tots_v3_finance_monthly",
 
     social:
-      "tots_v2_social_monthly",
+      "tots_v3_social_monthly",
 
     email:
-      "tots_v2_email_monthly",
+      "tots_v3_email_monthly",
 
     store:
-      "tots_v2_store_monthly",
+      "tots_v3_store_monthly",
   };
 
 const AI_LOOKUP_KEYS:
@@ -248,31 +255,31 @@ const AI_LOOKUP_KEYS:
     string
   > = {
     starter:
-      "tots_v2_aiStarter_monthly",
+      "tots_v3_aiStarter_monthly",
 
     plus:
-      "tots_v2_aiPlus_monthly",
+      "tots_v3_aiPlus_monthly",
 
     pro:
-      "tots_v2_aiPro_monthly",
+      "tots_v3_aiPro_monthly",
   };
 
 const BUNDLE_LOOKUP_KEYS = {
   2:
-    "tots_v2_bundle_2_monthly",
+    "tots_v3_bundle_2_monthly",
 
   3:
-    "tots_v2_bundle_3_monthly",
+    "tots_v3_bundle_3_monthly",
 
   4:
-    "tots_v2_bundle_4_monthly",
+    "tots_v3_bundle_4_monthly",
 
   5:
-    "tots_v2_bundle_5_monthly",
+    "tots_v3_bundle_5_monthly",
 } as const;
 
 const COMPLETE_LOOKUP_KEY =
-  "tots_v2_complete_monthly";
+  "tots_v3_complete_monthly";
 
 // ============================================================
 // STRING HELPER
@@ -425,312 +432,25 @@ function resolveBillingSelection(
       unknown
     >,
 ): BillingSelection {
-  const modules =
-    normaliseModules(
-      body.modules,
-    );
-
-  if (
-    modules.length ===
-    0
-  ) {
-    throw new Error(
-      "Choose at least one TOTS-OS module.",
-    );
-  }
-
-  const requestedAiTier:
-    AiTierKey =
-      isAiTierKey(
-        body.aiTier,
-      )
-        ? body.aiTier
-        : "none";
-
-  const requestedPackage =
-    cleanString(
-      body.package,
-    ).toLowerCase();
-
-  const allModulesSelected =
-    MODULE_ORDER.every(
-      (
-        moduleKey,
-      ) =>
-        modules.includes(
-          moduleKey,
-        ),
-    );
-
-  const isComplete =
-    requestedPackage ===
-      "complete" ||
-    allModulesSelected;
-
-  // ==========================================================
-  // COMPLETE
-  // ==========================================================
-
-  if (
-    isComplete
-  ) {
-    return {
-      billingModel:
-        "modular",
-
-      packageType:
-        "complete",
-
-      modules:
-        [...MODULE_ORDER],
-
-      requestedAiTier,
-
-      /*
-       * Complete currently includes Starter.
-       *
-       * Plus/Pro are not charged on top in this flow.
-       */
-      effectiveAiTier:
-        "starter",
-
-      monthlyTotal:
-        COMPLETE_PRICE,
-
-      modulePrice:
-        COMPLETE_PRICE,
-
-      aiPrice:
-        0,
-
-      modulePriceKey:
-        "complete",
-
-      aiPriceKey:
-        null,
-
-      bundleVariant:
-        "complete",
-
-      aiUpgradeSuggested:
-        requestedAiTier ===
-          "plus" ||
-        requestedAiTier ===
-          "pro",
-
-      billingVersion:
-        "v2",
-    };
-  }
-
-  // ==========================================================
-  // MODULE PRICE
-  // ==========================================================
-
-  const moduleCount =
-    modules.length;
-
-  let modulePrice =
-    0;
-
-  let modulePriceKey:
-    BillingProductKey;
-
-  let bundleVariant =
-    "";
-
-  // ----------------------------------------------------------
-  // SINGLE MODULE
-  // ----------------------------------------------------------
-
-  if (
-    moduleCount ===
-    1
-  ) {
-    const moduleKey =
-      modules[0];
-
-    modulePrice =
-      BILLING_PRODUCTS[
-        moduleKey
-      ].amount;
-
-    modulePriceKey =
-      moduleKey;
-
-    bundleVariant =
-      "single";
-  }
-
-  // ----------------------------------------------------------
-  // 2-5 MODULE BUNDLE
-  // ----------------------------------------------------------
-
-  else if (
-    moduleCount >= 2 &&
-    moduleCount <= 5
-  ) {
-    modulePrice =
-      MODULE_BUNDLE_PRICES[
-        moduleCount as
-          | 2
-          | 3
-          | 4
-          | 5
-      ];
-
-    /*
-     * Placeholder BillingProductKey only.
-     *
-     * Stripe bundle lookup is handled independently below.
-     */
-    modulePriceKey =
-      "core";
-
-    bundleVariant =
-      `bundle_${moduleCount}`;
-  }
-
-  // ----------------------------------------------------------
-  // INVALID
-  // ----------------------------------------------------------
-
-  else {
-    throw new Error(
-      "Unable to resolve module bundle price.",
-    );
-  }
-
-  // ==========================================================
-  // AI PRICE
-  // ==========================================================
-
-  let aiPrice =
-    0;
-
-  let aiPriceKey:
-    | BillingProductKey
-    | null =
-      null;
-
-  if (
-    requestedAiTier !==
-    "none"
-  ) {
-    aiPriceKey =
-      getAiProductKey(
-        requestedAiTier,
-      );
-
-    aiPrice =
-      BILLING_PRODUCTS[
-        aiPriceKey
-      ].amount;
-  }
-
-  return {
-    billingModel:
-      "modular",
-
-    packageType:
-      "modular",
-
-    modules,
-
-    requestedAiTier,
-
-    effectiveAiTier:
-      requestedAiTier,
-
-    monthlyTotal:
-      modulePrice +
-      aiPrice,
-
-    modulePrice,
-
-    aiPrice,
-
-    modulePriceKey,
-
-    aiPriceKey,
-
-    bundleVariant,
-
-    aiUpgradeSuggested:
-      false,
-
-    billingVersion:
-      "v2",
-  };
+  if (!Array.isArray(body.modules)) throw new Error("Select modules first.");
+  const quote = quoteModules(body.modules as string[]);
+  if (!quote.amount) throw new Error("Free Core activation is not available through paid checkout.");
+  const requestedAiTier = isAiTierKey(body.aiTier) ? body.aiTier : "none";
+  const effectiveAiTier = quote.complete ? "starter" : requestedAiTier;
+  const aiPrice = quote.complete ? 0 : AI_PRICES[effectiveAiTier];
+  return { billingModel: "modular", packageType: quote.complete ? "complete" : "modular", modules: quote.modules,
+    requestedAiTier, effectiveAiTier, monthlyTotal: quote.amount + aiPrice, modulePrice: quote.amount, aiPrice,
+    modulePriceKey: "complete", aiPriceKey: null, bundleVariant: quote.complete ? "complete" : "individual",
+    aiUpgradeSuggested: quote.complete && ["plus", "pro"].includes(requestedAiTier), billingVersion: "v3" };
 }
 
-// ============================================================
-// MODULE STRIPE PRICE
-// ============================================================
-
-async function getModuleStripePrice(
-  selection:
-    BillingSelection,
-) {
-  // ----------------------------------------------------------
-  // COMPLETE
-  // ----------------------------------------------------------
-
-  if (
-    selection
-      .packageType ===
-    "complete"
-  ) {
-    return getPriceByLookupKey(
-      COMPLETE_LOOKUP_KEY,
-    );
-  }
-
-  const moduleCount =
-    selection
-      .modules
-      .length;
-
-  // ----------------------------------------------------------
-  // SINGLE MODULE
-  // ----------------------------------------------------------
-
-  if (
-    moduleCount ===
-    1
-  ) {
-    return getPriceByLookupKey(
-      MODULE_LOOKUP_KEYS[
-        selection
-          .modules[0]
-      ],
-    );
-  }
-
-  // ----------------------------------------------------------
-  // BUNDLE
-  // ----------------------------------------------------------
-
-  const bundleLookupKey =
-    BUNDLE_LOOKUP_KEYS[
-      moduleCount as
-        | 2
-        | 3
-        | 4
-        | 5
-    ];
-
-  if (
-    !bundleLookupKey
-  ) {
-    throw new Error(
-      "Unable to resolve module bundle price.",
-    );
-  }
-
-  return getPriceByLookupKey(
-    bundleLookupKey,
-  );
+async function getModuleStripePrices(selection: BillingSelection) {
+  const keys = selection.packageType === "complete" ? ["complete"] as const : selection.modules.filter((key): key is Exclude<ModuleKey, "core"> => key !== "core");
+  return Promise.all(keys.map(async key => {
+    const price = await getPriceByLookupKey(stripeLookupKey(key));
+    if (price.unit_amount !== (key === "complete" ? 12000 : 2000) || price.currency !== "gbp" || price.recurring?.interval !== "month" || price.recurring.interval_count !== 1) throw new Error("Incorrect Stripe module price: " + key);
+    return price;
+  }));
 }
 
 // ============================================================
@@ -1104,7 +824,7 @@ async function getExistingSubscription(
                       .lookup_key ||
                     ""
                   ).startsWith(
-                    "tots_v2_",
+                    "tots_v3_",
                   ),
               );
           },
@@ -1521,7 +1241,7 @@ export async function POST(
           "organisations",
         )
         .select(
-          "id,name",
+          "id,name,created_by",
         )
         .eq(
           "id",
@@ -1550,6 +1270,8 @@ export async function POST(
       );
     }
 
+    if (organisation.created_by !== user.id) return NextResponse.json({error: "Only the organisation owner can purchase a subscription."}, {status: 403});
+    if (body.billingVersion !== "v3" || Number(body.teamMembersCount ?? 0) !== 0) return NextResponse.json({error: "Unsupported billing selection."}, {status: 400});
     // ========================================================
     // APP URL
     // ========================================================
@@ -1570,25 +1292,8 @@ export async function POST(
     // MODULE STRIPE PRICE
     // ========================================================
 
-    const moduleStripePrice =
-      await getModuleStripePrice(
-        selection,
-      );
-
-    // ========================================================
-    // VERIFY MODULE PRICE
-    // ========================================================
-
-    if (
-      moduleStripePrice
-        .unit_amount !==
-      selection
-        .modulePrice
-    ) {
-      throw new Error(
-        `Stripe module price does not match TOTS-OS billing configuration. Expected ${selection.modulePrice}p but Stripe returned ${moduleStripePrice.unit_amount ?? "no amount"}p.`,
-      );
-    }
+    const moduleStripePrices = await getModuleStripePrices(selection);
+    if (moduleStripePrices.reduce((sum, price) => sum + (price.unit_amount ?? 0), 0) !== selection.modulePrice) throw new Error("Stripe total mismatch");
 
     // ========================================================
     // AI STRIPE PRICE
@@ -1627,7 +1332,7 @@ export async function POST(
       // ======================================================
 
       if (
-        aiStripePrice
+        aiStripePrice.currency !== "gbp" || aiStripePrice.recurring?.interval !== "month" || aiStripePrice.recurring.interval_count !== 1 || aiStripePrice
           .unit_amount !==
         selection
           .aiPrice
@@ -1771,285 +1476,7 @@ export async function POST(
     // EXISTING SUBSCRIPTION
     // ========================================================
 
-    if (
-      existingSubscription
-    ) {
-      const teamSeatPriceId =
-        process.env
-          .STRIPE_PRICE_TEAM_SEAT;
-
-      // ======================================================
-      // PRESERVE TEAM-SEAT ITEM
-      // ======================================================
-
-      const oldBillingItems =
-        existingSubscription
-          .items
-          .data
-          .filter(
-            (
-              item,
-            ) =>
-              !teamSeatPriceId ||
-              item
-                .price
-                .id !==
-                teamSeatPriceId,
-          );
-
-      // ======================================================
-      // DELETE OLD TOTS BILLING ITEMS
-      // ======================================================
-
-      const updateItems:
-        Stripe.SubscriptionUpdateParams.Item[] =
-        oldBillingItems
-          .map(
-            (
-              item,
-            ) => ({
-              id:
-                item.id,
-
-              deleted:
-                true,
-            }),
-          );
-
-      // ======================================================
-      // ADD NEW MODULE/BUNDLE ITEM
-      // ======================================================
-
-      updateItems.push({
-        price:
-          moduleStripePrice.id,
-
-        quantity:
-          1,
-      });
-
-      // ======================================================
-      // ADD AI ITEM
-      // ======================================================
-
-      if (
-        aiStripePrice
-      ) {
-        updateItems.push({
-          price:
-            aiStripePrice.id,
-
-          quantity:
-            1,
-        });
-      }
-
-      // ======================================================
-      // UPDATE STRIPE SUBSCRIPTION
-      // ======================================================
-
-      const updatedSubscription =
-        await stripe
-          .subscriptions
-          .update(
-            existingSubscription.id,
-            {
-              items:
-                updateItems,
-
-              metadata,
-
-              /*
-               * Trialing subscriptions keep their existing
-               * trial period.
-               *
-               * Active paid subscriptions receive normal
-               * Stripe prorations.
-               */
-              proration_behavior:
-                "create_prorations",
-            },
-          );
-
-      // ======================================================
-      // VERIFY STATUS
-      // ======================================================
-
-      if (
-        updatedSubscription
-          .status !==
-          "active" &&
-        updatedSubscription
-          .status !==
-          "trialing"
-      ) {
-        throw new Error(
-          `Stripe subscription changed to ${updatedSubscription.status}.`,
-        );
-      }
-
-      // ======================================================
-      // SYNC MODULE ENTITLEMENTS
-      // ======================================================
-
-      await syncOrganisationModules(
-        admin,
-        String(
-          organisation.id,
-        ),
-        selection,
-      );
-
-      // ======================================================
-      // STRIPE CUSTOMER ID
-      // ======================================================
-
-      const stripeCustomerId =
-        typeof updatedSubscription
-          .customer ===
-        "string"
-          ? updatedSubscription
-              .customer
-          : updatedSubscription
-              .customer
-              .id;
-
-      // ======================================================
-      // SYNC LOCAL SUBSCRIPTION RECORD
-      // ======================================================
-
-      const {
-        error:
-          localSubscriptionUpdateError,
-      } =
-        await admin
-          .from(
-            "subscriptions",
-          )
-          .update({
-            organisation_id:
-              String(
-                organisation.id,
-              ),
-
-            stripe_subscription_id:
-              updatedSubscription.id,
-
-            stripe_customer_id:
-              stripeCustomerId,
-
-            active:
-              true,
-
-            status:
-              updatedSubscription
-                .status,
-          })
-          .eq(
-            "stripe_subscription_id",
-            updatedSubscription.id,
-          );
-
-      if (
-        localSubscriptionUpdateError
-      ) {
-        /*
-         * Stripe is already updated, so don't attempt to undo
-         * paid access just because this compatibility table
-         * failed to sync.
-         */
-        console.error(
-          "Local subscription record update failed:",
-          localSubscriptionUpdateError,
-        );
-      }
-
-      // ======================================================
-      // SUCCESS
-      // ======================================================
-
-      console.log(
-        "[BILLING] Existing subscription updated:",
-        {
-          userId:
-            user.id,
-
-          organisationId:
-            organisation.id,
-
-          subscriptionId:
-            updatedSubscription.id,
-
-          stripeStatus:
-            updatedSubscription
-              .status,
-
-          package:
-            selection
-              .packageType,
-
-          modules:
-            selection
-              .modules,
-
-          aiTier:
-            selection
-              .effectiveAiTier,
-
-          monthlyTotalPence:
-            selection
-              .monthlyTotal,
-        },
-      );
-
-      return NextResponse.json({
-        success:
-          true,
-
-        updated:
-          true,
-
-        checkoutRequired:
-          false,
-
-        subscriptionId:
-          updatedSubscription.id,
-
-        subscriptionStatus:
-          updatedSubscription
-            .status,
-
-        billingModel:
-          selection
-            .billingModel,
-
-        package:
-          selection
-            .packageType,
-
-        modules:
-          selection
-            .modules,
-
-        requestedAiTier:
-          selection
-            .requestedAiTier,
-
-        effectiveAiTier:
-          selection
-            .effectiveAiTier,
-
-        monthlyTotalPence:
-          selection
-            .monthlyTotal,
-
-        organisationId:
-          organisation.id,
-
-        redirectUrl:
-          `${appUrl}/dashboard`,
-      });
-    }
+    if (existingSubscription) return NextResponse.json({error: "An existing Stripe subscription must be managed separately to prevent duplicate billing."}, {status: 409});
 
     // ========================================================
     // NO EXISTING SUBSCRIPTION
@@ -2061,17 +1488,7 @@ export async function POST(
     // In this case we DO need Stripe Checkout.
     // ========================================================
 
-    const lineItems:
-      Stripe.Checkout.SessionCreateParams.LineItem[] =
-        [
-          {
-            price:
-              moduleStripePrice.id,
-
-            quantity:
-              1,
-          },
-        ];
+    const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = moduleStripePrices.map(price => ({price: price.id, quantity: 1}));
 
     if (
       aiStripePrice
@@ -2104,7 +1521,7 @@ export async function POST(
             user.email,
 
           allow_promotion_codes:
-            true,
+            false,
 
           billing_address_collection:
             "auto",
@@ -2118,6 +1535,7 @@ export async function POST(
           metadata,
 
           subscription_data: {
+            trial_period_days: 14,
             metadata,
           },
         });

@@ -50,6 +50,8 @@ const TOTS_ADMIN_USER_ID =
 
 type ModuleKey =
   | "core"
+  | "clientsBookings"
+  | "agencies"
   | "clientsProjects"
   | "finance"
   | "social"
@@ -95,7 +97,7 @@ type AccountAccessResponse = {
 
 const MODULE_KEYS: ModuleKey[] = [
   "core",
-  "clientsProjects",
+  "clientsProjects",  "clientsBookings",  "agencies",
   "finance",
   "social",
   "email",

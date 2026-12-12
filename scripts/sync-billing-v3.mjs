@@ -6,8 +6,8 @@ if (!secret) {
   throw new Error("Missing STRIPE_SECRET_KEY");
 }
 
-if (!secret.startsWith("sk_test_")) {
-  throw new Error("Use a Stripe test-mode secret key first.");
+if (!secret.startsWith("sk_test_") && !(secret.startsWith("sk_live_") && process.argv.includes("--live"))) {
+  throw new Error("Use a test key or explicitly pass --live to create live prices.");
 }
 
 const stripe = new Stripe(secret);

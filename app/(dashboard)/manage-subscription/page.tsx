@@ -1011,14 +1011,21 @@ export default function ManageSubscription() {
     initialTeamMembersCount !==
       teamMembersCount;
 
-  const canCheckout = false;
+  const canCheckout = setupChanged && !isProcessing && moduleCount > 0 && teamMembersCount === 0;
 
   // ==========================================================
   // CHECKOUT
   // ==========================================================
 
   async function handleCheckout() {
-    toast.error("Subscription changes are temporarily unavailable while billing is updated.");
+    if (!canCheckout) return;
+    setIsProcessing(true);
+    try {
+      const response = await fetch("/api/pay/stripe/checkout", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({billingVersion: "v3", modules: selectedModules, aiTier: selectedAiTier, teamMembersCount})});
+      const result = await response.json();
+      if (!response.ok || !result.url) throw new Error(result.error || "Unable to open Stripe Checkout");
+      window.location.assign(result.url);
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Checkout failed"); setIsProcessing(false); }
   }
 
   // ==========================================================
@@ -1107,7 +1114,7 @@ export default function ManageSubscription() {
                 ? "Current Setup"
                 : isComplete
                   ? "Choose Complete"
-                  : "Billing update in progress"}
+                  : `Confirm subscription — £${monthlyTotal}/month`}
           </button>
 
         </header>
@@ -1996,9 +2003,9 @@ export default function ManageSubscription() {
                 ) : currentLegacyTier &&
                   billingModel !==
                     "modular" ? (
-                  "Billing update in progress"
+                  `Confirm subscription — £${monthlyTotal}/month`
                 ) : (
-                  "Billing update in progress"
+                  `Confirm subscription — £${monthlyTotal}/month`
                 )}
               </button>
 

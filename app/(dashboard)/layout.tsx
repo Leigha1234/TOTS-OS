@@ -73,6 +73,8 @@ type DashboardLayoutProps = {
 
 type ModuleKey =
   | "core"
+  | "clientsBookings"
+  | "agencies"
   | "clientsProjects"
   | "finance"
   | "social"
@@ -130,7 +132,7 @@ const FALLBACK_MOBILE_NAV = [
 
 const MODULE_KEYS: ModuleKey[] = [
   "core",
-  "clientsProjects",
+  "clientsProjects",  "clientsBookings",  "agencies",
   "finance",
   "social",
   "email",

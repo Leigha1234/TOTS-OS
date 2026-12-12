@@ -71,6 +71,8 @@ type LegacySubscriptionTier =
 
 type ModuleKey =
   | "core"
+  | "clientsBookings"
+  | "agencies"
   | "clientsProjects"
   | "finance"
   | "social"
@@ -94,7 +96,7 @@ type BillingPackage =
 
 const MAIN_MODULE_KEYS: ModuleKey[] = [
   "core",
-  "clientsProjects",
+  "clientsProjects",  "clientsBookings",  "agencies",
   "finance",
   "social",
   "email",

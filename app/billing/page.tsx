@@ -30,15 +30,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-type ModuleKey =
-  | "core"
-  | "calendarBookings"
-  | "agencyWorkspace"
-  | "clientsProjects"
-  | "finance"
-  | "social"
-  | "email"
-  | "store";
+import { quoteModules, MODULE_PRICE as MODULE_PENCE, COMPLETE_PRICE as COMPLETE_PENCE, type ModuleKey } from "@/lib/billing-v3";
 
 type AiTierKey =
   | "none"
@@ -91,13 +83,13 @@ type PricingResult = {
   aiUpgradeSuggested: boolean;
 };
 
-const COMPLETE_PRICE = 139;
-const MODULE_PRICE = 29;
+const COMPLETE_PRICE = COMPLETE_PENCE / 100;
+const MODULE_PRICE = MODULE_PENCE / 100;
 
 const MODULE_ORDER: ModuleKey[] = [
   "core",
-  "calendarBookings",
-  "agencyWorkspace",
+  "clientsBookings",
+  "agencies",
   "clientsProjects",
   "finance",
   "social",
@@ -105,17 +97,7 @@ const MODULE_ORDER: ModuleKey[] = [
   "store",
 ];
 
-const MODULE_BUNDLE_PRICES: Record<number, number> = {
-  0: 0,
-  1: 29,
-  2: 55,
-  3: 79,
-  4: 99,
-  5: 119,
-  6: 139,
-  7: 139,
-  8: 139,
-};
+
 
 const MODULES: Record<ModuleKey, ModuleInfo> = {
   core: {
@@ -124,21 +106,21 @@ const MODULES: Record<ModuleKey, ModuleInfo> = {
     shortName: "Core",
     description:
       "Home, CRM & contacts, insights and notes — the essentials for running your business.",
-    price: MODULE_PRICE,
+    price: 0,
     icon: LayoutDashboard,
   },
-  calendarBookings: {
-    key: "calendarBookings",
-    name: "Calendar & Bookings",
-    shortName: "Calendar & Bookings",
+  clientsBookings: {
+    key: "clientsBookings",
+    name: "Clients & Bookings",
+    shortName: "Clients & Bookings",
     description: "Manage your calendar, appointments, public booking pages, weekly hours, one-off availability and booking payments.",
     price: MODULE_PRICE,
     icon: CalendarDays,
   },
-  agencyWorkspace: {
-    key: "agencyWorkspace",
-    name: "Agency Workspace",
-    shortName: "Agency Workspace",
+  agencies: {
+    key: "agencies",
+    name: "ORBI Agencies",
+    shortName: "ORBI Agencies",
     description: "Manage your agency's client organisations and switch between client workspaces. Client module access is billed separately.",
     price: MODULE_PRICE,
     icon: Building2,
@@ -241,7 +223,7 @@ function isAiTierKey(value: unknown): value is AiTierKey {
 }
 
 function uniqueModules(modules: ModuleKey[]) {
-  return MODULE_ORDER.filter((key) => modules.includes(key));
+  return MODULE_ORDER.filter((key) => key === "core" || modules.includes(key));
 }
 
 function calculatePricing(
@@ -249,16 +231,17 @@ function calculatePricing(
   requestedAiTier: AiTierKey,
 ): PricingResult {
   const cleanModules = uniqueModules(modules);
-  const moduleCount = cleanModules.length;
+  const quote = quoteModules(cleanModules);
+  const moduleCount = cleanModules.filter(key => key !== "core").length;
   const undiscountedModuleTotal = moduleCount * MODULE_PRICE;
-  const isComplete = moduleCount === MODULE_ORDER.length;
+  const isComplete = quote.complete;
 
   if (isComplete) {
     return {
       requestedModules: cleanModules,
       displayedModules: MODULE_ORDER,
       packageType: "complete",
-      moduleCount: MODULE_ORDER.length,
+      moduleCount: 7,
       undiscountedModuleTotal,
       moduleBundleTotal: COMPLETE_PRICE,
       moduleSaving: Math.max(
@@ -279,7 +262,7 @@ function calculatePricing(
   }
 
   const moduleBundleTotal =
-    MODULE_BUNDLE_PRICES[moduleCount] ?? 0;
+    quote.amount / 100;
   const moduleSaving = Math.max(
     0,
     undiscountedModuleTotal - moduleBundleTotal,
@@ -637,6 +620,7 @@ export default function BillingPage() {
   function toggleModule(
     moduleKey: ModuleKey,
   ) {
+    if (moduleKey === "core") return;
     setCheckoutError(null);
 
     setSelectedModules(
@@ -669,6 +653,11 @@ export default function BillingPage() {
   }
 
   async function handleCheckout() {
+    setCheckoutError("V3 checkout is not enabled yet. No payment has been taken.");
+    return;
+  }
+
+  async function legacyCheckoutDisabled() {
     if (
       checkoutLoading ||
       !modeReady
@@ -1122,21 +1111,20 @@ export default function BillingPage() {
           />
           <InfoCard
             icon={ShieldCheck}
-            title="Complete for £139"
+            title="Complete for £120"
             text="All eight modules + Starter"
           />
         </section>
 
         <section className="mb-7 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-8">
           {[
-            [1, 29, "1 module"],
-            [2, 55, "2 modules"],
-            [3, 79, "3 modules"],
-            [4, 99, "4 modules"],
-            [5, 119, "5 modules"],
-            [6, 139, "6 modules"],
-            [7, 139, "7 modules"],
-            [8, 139, "Complete"],
+            [0, 0, "Free Core"],
+            [1, 20, "1 module"],
+            [2, 40, "2 modules"],
+            [3, 60, "3 modules"],
+            [4, 80, "4 modules"],
+            [5, 100, "5 modules"],
+            [7, 120, "Complete"],
           ].map(([count, price, label]) => {
             const countNumber =
               Number(count);
@@ -1179,7 +1167,7 @@ export default function BillingPage() {
                     Choose your modules
                   </h2>
                   <p className="mt-2 max-w-xl text-sm leading-7 text-[#69645f]">
-                    Every module is £29 individually. Select more and your fixed module bundle price is applied automatically.
+                    Core is free forever. Paid modules are £20 each; select six and unlock all seven for £120.
                   </p>
                 </div>
 
@@ -1234,7 +1222,7 @@ export default function BillingPage() {
                                 {module.name}
                               </h3>
                               <p className="mt-1 text-sm font-semibold text-[#4f4a46]">
-                                £29/month individually
+                                {key === "core" ? "Free forever" : "£20/month"}
                               </p>
                             </div>
 
@@ -1289,7 +1277,7 @@ export default function BillingPage() {
                       Clarity AI Starter
                     </h3>
                     <p className="mt-3 max-w-xl text-xs leading-6 text-[#69645f]">
-                      Complete includes Clarity AI Starter as standard. Your Complete membership is £139/month.
+                      Complete includes Clarity AI Starter as standard. Your Complete membership is £120/month.
                     </p>
                   </div>
                 </div>
@@ -1380,7 +1368,7 @@ export default function BillingPage() {
 
                   <div className="flex min-w-[220px] flex-col justify-center border-t border-white/10 bg-white/[0.04] p-7 md:border-l md:border-t-0">
                     <p className="text-5xl font-bold tracking-[-0.05em]">
-                      £139
+                      £120
                     </p>
                     <p className="mt-1 text-xs text-white/65">
                       per month
@@ -1446,7 +1434,7 @@ export default function BillingPage() {
                             </span>
                           </div>
                           <span className="shrink-0 text-xs font-bold text-[#69645f]">
-                            £29
+                            {key === "core" ? "Free" : "£20"}
                           </span>
                         </div>
                       ),

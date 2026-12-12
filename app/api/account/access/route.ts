@@ -6,9 +6,9 @@ import { cookies } from 'next/headers';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type ModuleKey = 'core' | 'clientsProjects' | 'finance' | 'social' | 'email' | 'store';
+type ModuleKey = 'core' | 'clientsProjects' | 'clientsBookings' | 'agencies' | 'finance' | 'social' | 'email' | 'store';
 type LegacyTier = 'standard' | 'professional' | 'elite';
-const MODULE_KEYS: ModuleKey[] = ['core', 'clientsProjects', 'finance', 'social', 'email', 'store'];
+const MODULE_KEYS: ModuleKey[] = ['core', 'clientsProjects', 'clientsBookings', 'agencies', 'finance', 'social', 'email', 'store'];
 const clean = (v: unknown) => typeof v === 'string' ? v.trim() : '';
 const tier = (v: unknown): LegacyTier | null => {
   const t = clean(v).toLowerCase();
@@ -123,8 +123,9 @@ export async function GET() {
     const legacyProfilePaidActive = billingModel === 'legacy_tier' && profile?.is_subscribed === true && !!profileTier;
     const betaGraceActive = clean(org.subscription_status).toLowerCase() === 'beta' && future(org.beta_grace_ends_at);
     const retentionTrialActive = clean(org.subscription_status).toLowerCase() === 'trial' && future(org.retention_trial_ends_at);
-    const allowed = legacyPaidActive || modularPaidActive || legacyProfilePaidActive || betaGraceActive || retentionTrialActive;
-    const reason = modularPaidActive ? 'modular_subscription_active'
+    const explicitlyRestricted = clean(org.access_status).toLowerCase() === 'restricted';
+    const allowed = !explicitlyRestricted && (legacyPaidActive || modularPaidActive || legacyProfilePaidActive || betaGraceActive || retentionTrialActive);
+    const reason = explicitlyRestricted ? 'access_restricted' : modularPaidActive ? 'modular_subscription_active'
       : legacyPaidActive ? 'legacy_subscription_active'
       : legacyProfilePaidActive ? 'legacy_profile_subscription_active'
       : betaGraceActive ? 'beta_grace_active'
@@ -140,6 +141,8 @@ export async function GET() {
       modules: activeModules, activeModules,
       hasCore: activeModules.includes('core'),
       hasClientsProjects: activeModules.includes('clientsProjects'),
+      hasClientsBookings: activeModules.includes('clientsBookings'),
+      hasAgencies: activeModules.includes('agencies'),
       hasFinance: activeModules.includes('finance'),
       hasSocial: activeModules.includes('social'),
       hasEmail: activeModules.includes('email'),

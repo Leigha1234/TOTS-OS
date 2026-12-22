@@ -64,6 +64,9 @@ export async function POST(req: NextRequest) {
     if (operation === "update" && input.length !== 1) return fail(400, "Update one campaign at a time");
     if (body.single !== undefined && !["single", "maybeSingle"].includes(body.single)) return fail(400, "Invalid response mode");
     let rows: Record<string, unknown>[] = [];
+    const skipped: { email: string; reason: string }[] = [];
+    const seenEmails = new Set<string>();
+    const suppressedRows = new Set<Record<string, unknown>>();
     if (mutation && operation !== "delete") {
       if (!input.length || input.length > 1000 || input.some(row => !row || typeof row !== "object" || Array.isArray(row))) return fail(400, "Invalid records");
       rows = input.map(row => Object.fromEntries(writable[table].filter(k => Object.hasOwn(row, k)).map(k => [k, row[k]])));
@@ -90,7 +93,48 @@ export async function POST(req: NextRequest) {
           // Do not use audience import to restore suppressed recipients.
           const suppressed = await db.from("campaign_unsubscribes").select("email").eq("organisation_id", org).eq("email", address).limit(1);
           if (suppressed.error) return fail(500, "Unable to verify unsubscribe status");
-          if (suppressed.data?.length) return fail(409, "An imported email has unsubscribed from this client");
+          if (suppressed.data?.length) {
+            skipped.push({
+              email: address,
+              reason: "Previously unsubscribed",
+            });
+            suppressedRows.add(row);
+            continue;
+          }
+
+          const dedupeKey = `${row.list_id}:${address}`;
+
+          if (seenEmails.has(dedupeKey)) {
+            skipped.push({
+              email: address,
+              reason: "Duplicate in import",
+            });
+            suppressedRows.add(row);
+            continue;
+          }
+
+          seenEmails.add(dedupeKey);
+
+          const existing = await db
+            .from("campaign_list_emails")
+            .select("id")
+            .eq("organisation_id", org)
+            .eq("list_id", row.list_id)
+            .eq("email", address)
+            .limit(1);
+
+          if (existing.error) {
+            return fail(500, "Unable to verify existing subscribers");
+          }
+
+          if (existing.data?.length) {
+            skipped.push({
+              email: address,
+              reason: "Already in audience",
+            });
+            suppressedRows.add(row);
+            continue;
+          }
         }
         if (table === "subscriber_lists" && !String(row.name || "").trim()) return fail(400, "Audience name required");
         if (table === "campaigns") {
@@ -113,6 +157,22 @@ export async function POST(req: NextRequest) {
         if (table === "campaigns" && operation === "insert") row.user_id = access.user.id;
       }
     }
+    if (table === "campaign_list_emails" && operation === "insert") {
+      rows = rows.filter(row => !suppressedRows.has(row));
+
+      if (!rows.length) {
+        return NextResponse.json({
+          data: [],
+          error: null,
+          imported: 0,
+          skipped,
+          skippedCount: skipped.length,
+        }, {
+          headers: { "Cache-Control": "no-store" },
+        });
+      }
+    }
+
     // Fixed projections for tables that must never expose unrelated profile fields.
     const projection = table === "subscriber_lists" ? "id,name,organisation_id" : operation !== "select" && table !== "campaigns" ? (table === "profile_subscriber_lists" ? "list_id,profile_id" : "id,email,first_name") : columns;
     let query: any;
@@ -161,7 +221,19 @@ export async function POST(req: NextRequest) {
         data = data[0] || null;
       }
     }
-    return NextResponse.json({ data, error: null }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({
+      data,
+      error: null,
+      ...(table === "campaign_list_emails" && operation === "insert"
+        ? {
+            imported: Array.isArray(data) ? data.length : data ? 1 : 0,
+            skipped,
+            skippedCount: skipped.length,
+          }
+        : {}),
+    }, {
+      headers: { "Cache-Control": "no-store" },
+    });
   } catch {
     return fail(400, "Invalid email request");
   }

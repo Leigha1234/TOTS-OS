@@ -3373,186 +3373,111 @@ export default function CampaignsPage({ clientOrganisationId }: { clientOrganisa
       }
     };
 
-  const addManualEmails =
-    async (
-      listId: string,
-      subscribers: ManualSubscriberInput[]
-    ) => {
-      if (
-        !organisationId ||
-        subscribers.length === 0
-      ) {
-        return;
-      }
+  const addManualEmails = async (
+    listId: string,
+    subscribers: ManualSubscriberInput[]
+  ) => {
+    if (!organisationId || subscribers.length === 0) {
+      return { submitted: 0, imported: 0, skipped: 0 };
+    }
 
-      const clean =
-        Array.from(
-          new Map(
-            subscribers
-              .map((subscriber) => ({
-                firstName:
-                  subscriber.firstName?.trim() ||
-                  null,
-                email:
-                  cleanEmail(subscriber.email),
-              }))
-              .filter(
-                (subscriber) =>
-                  subscriber.email &&
-                  isValidEmail(subscriber.email)
-              )
-              .map((subscriber) => [
-                subscriber.email,
-                subscriber,
-              ])
-          ).values()
-        );
-
-      if (clean.length === 0) {
-        return;
-      }
-
-      const {
-        data: existing,
-      } =
-        await supabase
-          .from(
-            "campaign_list_emails"
+    const clean = Array.from(
+      new Map(
+        subscribers
+          .map(subscriber => ({
+            firstName: subscriber.firstName?.trim() || null,
+            email: cleanEmail(subscriber.email),
+          }))
+          .filter(subscriber =>
+            subscriber.email && isValidEmail(subscriber.email)
           )
-          .select(
-            "email"
-          )
-          .eq(
-            "organisation_id",
-            organisationId
-          )
-          .eq(
-            "list_id",
-            listId
-          );
+          .map(subscriber => [subscriber.email, subscriber])
+      ).values()
+    );
 
-      const existingSet =
-        new Set(
-          (existing || []).map(
-            (row: any) =>
-              cleanEmail(row.email)
-          )
-        );
+    if (!clean.length) {
+      return { submitted: 0, imported: 0, skipped: 0 };
+    }
 
-      const newSubscribers =
-        clean.filter(
-          (subscriber) =>
-            !existingSet.has(
-              subscriber.email
-            )
-        );
+    const { data, error } = await supabase
+      .from("campaign_list_emails")
+      .insert(
+        clean.map(subscriber => ({
+          organisation_id: organisationId,
+          list_id: listId,
+          email: subscriber.email,
+          first_name: subscriber.firstName,
+        }))
+      )
+      .select("id,email,first_name");
 
-      if (newSubscribers.length === 0) {
-        return;
-      }
+    if (error) throw error;
 
-      const {
-        error,
-      } =
-        await supabase
-          .from(
-            "campaign_list_emails"
-          )
-          .insert(
-            newSubscribers.map(
-              (subscriber) => ({
-                organisation_id:
-                  organisationId,
-                list_id:
-                  listId,
-                email:
-                  subscriber.email,
-                first_name:
-                  subscriber.firstName,
-              })
-            )
-          );
+    const imported = Array.isArray(data) ? data.length : null;
 
-      if (error) {
-        throw error;
-      }
+    return {
+      submitted: clean.length,
+      imported,
+      skipped: imported === null ? null : clean.length - imported,
     };
+  };
 
-  const saveSubscribers =
-    async () => {
-      if (
-        !selectedList
-      ) {
-        return;
-      }
+  const saveSubscribers = async () => {
+    if (!selectedList) return;
 
-      const parsed =
-        parseManualSubscribers(
-          manualEmails
-        );
+    const parsed = parseManualSubscribers(manualEmails);
 
-      if (
-        selectedProfiles.length ===
-          0 &&
-        parsed.length === 0
-      ) {
-        alert(
-          "Choose contacts or enter an email."
-        );
+    if (selectedProfiles.length === 0 && parsed.length === 0) {
+      alert("Choose contacts or enter an email.");
+      return;
+    }
 
-        return;
-      }
+    setSavingSubscribers(true);
 
-      setSavingSubscribers(
-        true
+    try {
+      await addSelectedProfiles(selectedList.id);
+
+      const result = await addManualEmails(
+        selectedList.id,
+        parsed
       );
 
-      try {
-        await addSelectedProfiles(
-          selectedList.id
-        );
+      setSelectedProfiles([]);
+      setManualEmails("");
+      setShowSubscriberManager(false);
 
-        await addManualEmails(
-          selectedList.id,
-          parsed
-        );
+      await Promise.all([
+        loadListSubscribers(selectedList.id),
+        loadSubscriberCounts(),
+      ]);
 
-        setSelectedProfiles(
-          []
-        );
-
-        setManualEmails(
-          ""
-        );
-
-        setShowSubscriberManager(
-          false
-        );
-
-        await Promise.all(
-          [
-            loadListSubscribers(
-              selectedList.id
-            ),
-            loadSubscriberCounts(),
-          ]
-        );
-      } catch (
-        error
-      ) {
-        console.error(
-          error
-        );
-
-        alert(
-          "Could not save subscribers."
-        );
-      } finally {
-        setSavingSubscribers(
-          false
-        );
+      if (result.submitted > 0) {
+        if (result.imported === null) {
+          alert(
+            "Import completed. Check your updated audience for the saved subscribers."
+          );
+        } else {
+          alert(
+            "Subscriber import complete.\\n\\n" +
+            "Added: " + result.imported + "\\n" +
+            "Skipped: " + result.skipped + "\\n\\n" +
+            "Existing and unsubscribed addresses are excluded from new imports."
+          );
+        }
       }
-    };
+    } catch (error) {
+      console.error(error);
+
+      const message =
+        error && typeof error === "object" && "message" in error
+          ? String(error.message)
+          : "Could not save subscribers.";
+
+      alert(message);
+    } finally {
+      setSavingSubscribers(false);
+    }
+  };
 
   const removeSubscriber =
     async (

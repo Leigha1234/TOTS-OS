@@ -3409,7 +3409,7 @@ export default function CampaignsPage({ clientOrganisationId }: { clientOrganisa
           first_name: subscriber.firstName,
         }))
       )
-      .select("id,email,first_name");
+      .select("*");
 
     if (error) throw error;
 

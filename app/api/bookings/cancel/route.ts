@@ -122,7 +122,35 @@ export async function POST(request: Request) {
       );
     }
 
-    const customer = extractBookingCustomer(event.description);
+    const { data: booking, error: bookingError } = await supabaseAdmin
+      .from("bookings")
+      .select("id,invitee_name,invitee_email,status")
+      .eq("event_id", event.id)
+      .eq("user_id", user.id)
+      .eq("status", "confirmed")
+      .maybeSingle();
+
+    if (bookingError) {
+      return NextResponse.json(
+        { error: "Unable to retrieve the booking." },
+        { status: 500 }
+      );
+    }
+
+    if (!booking) {
+      return NextResponse.json(
+        { error: "No confirmed booking found." },
+        { status: 404 }
+      );
+    }
+
+    const customer =
+      booking.invitee_name && booking.invitee_email
+        ? {
+            name: booking.invitee_name.trim(),
+            email: booking.invitee_email.trim().toLowerCase(),
+          }
+        : extractBookingCustomer(event.description);
 
     if (!customer) {
       return NextResponse.json(
@@ -166,12 +194,14 @@ export async function POST(request: Request) {
         }).format(end)
       : "";
 
-    // Delete first so the slot immediately becomes available again.
-    const { error: deleteError } = await supabaseAdmin
-      .from("events")
-      .delete()
-      .eq("id", event.id)
-      .eq("user_id", user.id);
+    // Atomically cancel the booking and release its calendar slot.
+    const { error: deleteError } = await supabaseAdmin.rpc(
+      "orbi_cancel_booking_by_owner",
+      {
+        p_event_id: event.id,
+        p_owner_id: user.id,
+      }
+    );
 
     if (deleteError) {
       console.error("BOOKING CANCELLATION DELETE ERROR:", deleteError);

@@ -2125,6 +2125,42 @@ export default function CalendarPage() {
   // CALENDAR RANGE
   // ==========================================================
 
+  const [calendarDisplay, setCalendarDisplay] =
+    useState<"day" | "week" | "month" | "agenda">("week");
+
+  const displayDays = useMemo(() => {
+    if (calendarDisplay === "day") return [selectedDay];
+
+    if (calendarDisplay === "week") {
+      return eachDayOfInterval({
+        start: startOfWeek(selectedDay, { weekStartsOn: 1 }),
+        end: endOfWeek(selectedDay, { weekStartsOn: 1 }),
+      });
+    }
+
+    if (calendarDisplay === "agenda") {
+      return eachDayOfInterval({
+        start: startOfDay(selectedDay),
+        end: addDays(startOfDay(selectedDay), 29),
+      });
+    }
+
+    return [];
+  }, [calendarDisplay, selectedDay]);
+
+  const navigateCalendar = (direction: number) => {
+    const next =
+      calendarDisplay === "month"
+        ? addMonths(currentMonth, direction)
+        : calendarDisplay === "week"
+          ? addWeeks(selectedDay, direction)
+          : addDays(selectedDay, direction * (calendarDisplay === "agenda" ? 30 : 1));
+
+    setSelectedDay(next);
+    setCurrentMonth(next);
+    setDayAgendaOpen(false);
+  };
+
   const calendarRangeStart =
     useMemo(
       () =>
@@ -2183,13 +2219,18 @@ export default function CalendarPage() {
       () =>
         expandRecurringEvents(
           visibleEvents,
-          calendarRangeStart,
-          calendarRangeEnd
+          displayDays.length
+            ? startOfDay(displayDays[0])
+            : calendarRangeStart,
+          displayDays.length
+            ? endOfDay(displayDays[displayDays.length - 1])
+            : calendarRangeEnd
         ),
       [
         visibleEvents,
         calendarRangeStart,
         calendarRangeEnd,
+        displayDays,
       ]
     );
 
@@ -4226,7 +4267,7 @@ export default function CalendarPage() {
               <button type="button" onClick={() => void syncCalendar()} disabled={isLoading} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60">
                 <RefreshCw size={16} aria-hidden="true" className={isLoading ? "animate-spin" : ""} />Refresh
               </button>
-              <button type="button" onClick={() => void openManualBooking(new Date())} className="rounded-xl bg-[#FFF9F0] px-5 py-3 text-sm font-bold text-[#103F33]">+ Manual booking</button>
+              <button type="button" onClick={() => void openManualBooking(new Date())} className="rounded-xl bg-[#FFF9F0] px-5 py-3 text-sm font-bold text-[#103F33]">+ New appointment</button>
               <button type="button" onClick={() => { setActiveTab("Calendar"); openCreateEvent(new Date()); }} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#FFF9F0] px-6 py-3 text-sm font-bold text-[#103F33] shadow-lg shadow-black/10 transition hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
                 <Plus size={17} aria-hidden="true" />New event
               </button>
@@ -4244,7 +4285,7 @@ export default function CalendarPage() {
           NAV
       ====================================================== */}
 
-      <div className="mx-auto max-w-[1500px] px-5 pt-6 sm:px-8 lg:px-10">
+      <div className="mx-auto max-w-[1600px] px-4 pt-4 sm:px-6 lg:px-8">
         <div className="no-scrollbar overflow-x-auto">
           <div className="flex min-w-max gap-1 rounded-2xl border border-[#E2EAE3] bg-white p-2 shadow-[0_6px_28px_rgba(16,63,51,0.05)]">
             {tabs.map(
@@ -4294,7 +4335,7 @@ export default function CalendarPage() {
           CONTENT
       ====================================================== */}
 
-      <main className="mx-auto max-w-[1500px] px-5 py-8 sm:px-8 lg:px-10">
+      <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6 lg:px-8">
         {/* ====================================================
             OVERVIEW
         ==================================================== */}
@@ -4623,6 +4664,25 @@ export default function CalendarPage() {
             </form>
           </section>
         )}
+        {activeTab === "Calendar" && (
+          <div className="mb-4 rounded-2xl border border-stone-200 bg-white p-4">
+            <div className="flex flex-wrap items-center gap-2" aria-label="Filter calendars">
+              <span className="mr-2 text-xs font-semibold text-stone-600">View calendar:</span>
+              {filterOptions.map((option) => (
+                <button key={option} type="button"
+                  onClick={() => setCalendarFilter(option)}
+                  aria-pressed={calendarFilter === option}
+                  className={`rounded-full px-4 py-2 text-xs font-semibold transition ${calendarFilter === option ? "bg-stone-900 text-white" : "border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"}`}>
+                  {option === "mine" ? "My calendar" : option === "all" ? "View all" : option}
+                </button>
+              ))}
+              <button type="button" onClick={() => void syncCalendar()} className="ml-auto text-xs underline">Refresh calendars</button>
+            </div>
+            {sharedCalendarError && <p role="alert" className="mt-2 text-xs text-red-700">Shared calendars unavailable: {sharedCalendarError}</p>}
+            {!sharedCalendarError && sharedCalendarNames.length === 0 && <p className="mt-2 text-xs text-stone-500">Shared calendars appear here after their invitations are accepted and appointments are available.</p>}
+          </div>
+        )}
+
         {activeTab ===
           "Calendar" && (
           <div className="space-y-6">
@@ -4632,26 +4692,19 @@ export default function CalendarPage() {
                   Schedule
                 </p>
 
-                <h2 className="mt-1 text-4xl font-serif text-[#183E31] sm:text-5xl">
+                <h2 className="mt-1 text-2xl font-semibold tracking-tight text-[#183E31] sm:text-3xl">
                   {format(
-                    currentMonth,
-                    "MMMM yyyy"
+                    calendarDisplay === "month" ? currentMonth : selectedDay,
+                    calendarDisplay === "day" ? "EEEE d MMMM yyyy" : "MMMM yyyy"
                   )}
                 </h2>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <button type="button" onClick={() => void openManualBooking(new Date())} className="min-h-11 rounded-xl bg-[#103F33] px-4 text-sm font-semibold text-white">+ Manual booking</button>
+                <button type="button" onClick={() => void openManualBooking(new Date())} className="min-h-11 rounded-xl bg-[#103F33] px-4 text-sm font-semibold text-white">+ New appointment</button>
                 <button
                   type="button"
-                  onClick={() =>
-                    setCurrentMonth(
-                      subMonths(
-                        currentMonth,
-                        1
-                      )
-                    )
-                  }
+                  onClick={() => navigateCalendar(-1)}
                   className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#E1E8E1] bg-white"
                 >
                   <ChevronLeft
@@ -4673,21 +4726,14 @@ export default function CalendarPage() {
                       now
                     );
                   }}
-                  className="rounded-xl border border-[#E1E8E1] bg-white px-4 text-[11px] font-bold uppercase tracking-[0.14em] text-[#52665B]"
+                  className="min-h-11 rounded-xl border border-[#E1E8E1] bg-white px-4 text-xs font-semibold text-[#52665B]"
                 >
                   Today
                 </button>
 
                 <button
                   type="button"
-                  onClick={() =>
-                    setCurrentMonth(
-                      addMonths(
-                        currentMonth,
-                        1
-                      )
-                    )
-                  }
+                  onClick={() => navigateCalendar(1)}
                   className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#E1E8E1] bg-white"
                 >
                   <ChevronRight
@@ -4697,9 +4743,139 @@ export default function CalendarPage() {
               </div>
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-1 rounded-xl border border-[#E1E8E1] bg-white p-1">
+                {(["day", "week", "month", "agenda"] as const).map(view => (
+                  <button
+                    key={view}
+                    type="button"
+                    aria-pressed={calendarDisplay === view}
+                    onClick={() => {
+                      setCalendarDisplay(view);
+                      setCurrentMonth(selectedDay);
+                      setDayAgendaOpen(false);
+                    }}
+                    className={`rounded-lg px-4 py-2.5 text-sm font-semibold capitalize transition ${
+                      calendarDisplay === view
+                        ? "bg-[#103F33] text-white"
+                        : "text-[#52665B] hover:bg-stone-100"
+                    }`}
+                  >
+                    {view}
+                  </button>
+                ))}
+              </div>
+
+              {displayDays.length > 1 && (
+                <p className="text-sm font-medium text-[#52665B]">
+                  {format(displayDays[0], "d MMM")} – {format(displayDays[displayDays.length - 1], "d MMM yyyy")}
+                </p>
+              )}
+            </div>
+
             {isLoading ? (
               <div className="flex min-h-[450px] items-center justify-center rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)]">
                 <Loader2 className="animate-spin text-[#0F3D32]" />
+              </div>
+            ) : calendarDisplay !== "month" ? (
+              <div className="overflow-hidden rounded-2xl border border-[#E1E8E1] bg-white">
+                <div className={
+                  calendarDisplay === "week"
+                    ? "grid grid-cols-1 divide-y lg:grid-cols-7 lg:divide-x lg:divide-y-0"
+                    : "divide-y"
+                }>
+                  {displayDays.map(day => {
+                    const dayEvents = getDayEvents(day);
+                    const today = isSameDay(day, new Date());
+
+                    if (calendarDisplay === "agenda" && dayEvents.length === 0) return null;
+
+                    return (
+                      <section
+                        key={day.toISOString()}
+                        className="min-w-0"
+                      >
+                        <div className={`flex items-center justify-between gap-2 border-b p-4 ${
+                          today ? "bg-[#E5F0EC]" : "bg-stone-50"
+                        }`}>
+                          <div>
+                            <p className="text-xs font-semibold uppercase text-[#52665B]">
+                              {format(day, "EEEE")}
+                            </p>
+                            <p className="mt-1 text-lg font-bold text-[#103F33]">
+                              {format(day, "d MMM")}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            title="Add appointment"
+                            aria-label={`Add appointment on ${format(day, "d MMMM")}`}
+                            onClick={() => void openManualBooking(day)}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border bg-white text-[#103F33]"
+                          >
+                            <Plus size={16} />
+                          </button>
+                        </div>
+
+                        <div className={`space-y-2 p-3 ${
+                          calendarDisplay === "week" ? "min-h-[350px]" : ""
+                        }`}>
+                          {dayEvents.length === 0 ? (
+                            <p className="py-6 text-center text-xs text-stone-400">
+                              No scheduled items
+                            </p>
+                          ) : dayEvents.map(event => {
+                            const colour = getEventColour(event.color);
+
+                            return (
+                              <button
+                                key={event.id}
+                                type="button"
+                                onClick={() => openEvent(event)}
+                                className="block w-full rounded-xl border-l-4 p-3 text-left transition hover:brightness-95"
+                                style={{
+                                  backgroundColor: colour.background,
+                                  borderLeftColor: colour.dot,
+                                  color: colour.text,
+                                }}
+                              >
+                                <p className="text-xs font-bold">
+                                  {event.is_all_day
+                                    ? "All day"
+                                    : event.startAt
+                                      ? format(event.startAt, "HH:mm")
+                                      : "No time"}
+                                  {!event.is_all_day && event.endAt
+                                    ? ` – ${format(event.endAt, "HH:mm")}`
+                                    : ""}
+                                </p>
+                                <p className="mt-1 break-words text-sm font-semibold">
+                                  {event.title || "Untitled"}
+                                </p>
+                                {event.sharedReadOnly && (
+                                  <p className="mt-1 text-xs opacity-70">
+                                    {event.calendarOrigin || "Shared calendar"}
+                                  </p>
+                                )}
+                                {event.isRecurringOccurrence && (
+                                  <p className="mt-1 text-xs opacity-70">Repeating</p>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    );
+                  })}
+
+                  {calendarDisplay === "agenda" &&
+                    !displayDays.some(day => getDayEvents(day).length > 0) && (
+                      <p className="p-12 text-center text-sm text-stone-500">
+                        No scheduled items in this 30-day period.
+                      </p>
+                    )}
+                </div>
               </div>
             ) : (
               <div className="overflow-hidden rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)]">
@@ -4736,7 +4912,7 @@ export default function CalendarPage() {
                   <div className="border-b border-stone-200 bg-[#f7f8f4] p-5">
                     <div className="flex items-center justify-between gap-3">
                       <h3 className="font-semibold">{format(selectedDay, "EEEE d MMMM")} — appointments</h3>
-                      <div className="flex flex-wrap gap-2"><button type="button" onClick={() => void openManualBooking(selectedDay)} className="rounded-lg bg-[#103F33] px-3 py-2 text-xs font-semibold text-white">+ Manual booking</button><button type="button" onClick={() => openCreateEvent(selectedDay)} className="rounded-lg bg-stone-900 px-3 py-2 text-xs text-white">+ Add event</button><button type="button" onClick={() => setDayAgendaOpen(false)} aria-label="Close agenda"><X size={18}/></button></div>
+                      <div className="flex flex-wrap gap-2"><button type="button" onClick={() => void openManualBooking(selectedDay)} className="rounded-lg bg-[#103F33] px-3 py-2 text-xs font-semibold text-white">+ New appointment</button><button type="button" onClick={() => openCreateEvent(selectedDay)} className="rounded-lg bg-stone-900 px-3 py-2 text-xs text-white">+ Add event</button><button type="button" onClick={() => setDayAgendaOpen(false)} aria-label="Close agenda"><X size={18}/></button></div>
                     </div>
                     <div className="mt-3 space-y-2">{getDayEvents(selectedDay).length ? getDayEvents(selectedDay).map(ev => <button key={ev.id} type="button" onClick={() => openEvent(ev)} className="block w-full rounded-lg border bg-white p-3 text-left text-sm">{ev.startAt ? format(ev.startAt, "HH:mm") : "All day"} · {ev.title || "Untitled"}</button>) : <p className="text-sm text-stone-500">No appointments for this day.</p>}</div>
                   </div>
@@ -4780,7 +4956,7 @@ export default function CalendarPage() {
 
                             setDayAgendaOpen(true);
                           }}
-                          className={`min-h-[115px] border-b border-r border-stone-100 p-2 text-left transition sm:min-h-[145px] sm:p-3 ${
+                          className={`min-h-[110px] align-top border-b border-r border-stone-200 p-1.5 text-left transition sm:min-h-[140px] sm:p-2 ${
                             !isSameMonth(
                               day,
                               currentMonth
@@ -4789,7 +4965,7 @@ export default function CalendarPage() {
                               : "bg-white hover:bg-stone-50"
                           } ${
                             selected
-                              ? "bg-[#0F3D32]/5"
+                              ? "!bg-[#EAF3EE] ring-1 ring-inset ring-[#446D59]"
                               : ""
                           } ${
                             (index +
@@ -4846,7 +5022,7 @@ export default function CalendarPage() {
                                           event
                                         );
                                       }}
-                                      className={`flex cursor-pointer items-center gap-1.5 truncate rounded-lg border-l-[3px] px-2 py-1.5 text-[7px] font-bold shadow-sm transition hover:brightness-[0.97] ${
+                                      className={`flex cursor-pointer items-center gap-1.5 truncate rounded-md border-l-[3px] px-2 py-2 text-[10px] font-medium transition hover:brightness-[0.95] lg:text-xs ${
                                         event.sourceType ===
                                         "task"
                                           ? "border-[#0F3D32] bg-[#0F3D32] text-white"
@@ -4904,7 +5080,7 @@ export default function CalendarPage() {
 
                             {dayEvents.length >
                               4 && (
-                              <p className="px-1 text-[7px] font-semibold text-[#60746A]">
+                              <p className="px-1 py-1 text-[10px] font-semibold text-[#60746A]">
                                 +
                                 {dayEvents.length -
                                   4}{" "}
@@ -4922,35 +5098,22 @@ export default function CalendarPage() {
           </div>
         )}
 
-                {activeTab === "Calendar" && (
-          <div className="mb-4 rounded-2xl border border-stone-200 bg-white p-4">
-            <div className="flex flex-wrap items-center gap-2" aria-label="Filter calendars">
-              <span className="mr-2 text-xs font-semibold text-stone-600">View calendar:</span>
-              {filterOptions.map((option) => (
-                <button key={option} type="button"
-                  onClick={() => setCalendarFilter(option)}
-                  aria-pressed={calendarFilter === option}
-                  className={`rounded-full px-4 py-2 text-xs font-semibold transition ${calendarFilter === option ? "bg-stone-900 text-white" : "border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"}`}>
-                  {option === "mine" ? "My calendar" : option === "all" ? "View all" : option}
-                </button>
-              ))}
-              <button type="button" onClick={() => void syncCalendar()} className="ml-auto text-xs underline">Refresh calendars</button>
-            </div>
-            {sharedCalendarError && <p role="alert" className="mt-2 text-xs text-red-700">Shared calendars unavailable: {sharedCalendarError}</p>}
-            {!sharedCalendarError && sharedCalendarNames.length === 0 && <p className="mt-2 text-xs text-stone-500">Shared calendars appear here after their invitations are accepted and appointments are available.</p>}
-          </div>
-        )}
+                
 
 {activeTab === "Calendar" && (
-          <div className="mb-6 space-y-4 rounded-[2rem] border border-stone-200 bg-white p-6">
-            <h3 className="text-xl font-serif italic">Share a single event</h3>
+          <details className="mt-4 rounded-2xl border border-stone-200 bg-white p-4">
+            <summary className="cursor-pointer text-sm font-semibold text-[#103F33]">
+              Calendar sharing and invitations
+            </summary>
+            <div className="mt-4 space-y-4">
+            <h3 className="text-sm font-semibold text-[#103F33]">Share a single event</h3>
             <p className="text-sm text-stone-500">Choose one of your events and invite another TOTS-OS account to view it.</p>
             <select aria-label="Event to share" value={eventInviteId} onChange={e => setEventInviteId(e.target.value)} className="w-full rounded-xl border p-3 text-sm"><option value="">Choose event</option>{events.filter(ev => ev.sourceType === "event" || !ev.sourceType).map(ev => <option key={ev.id} value={ev.id}>{ev.title || "Untitled"} — {ev.startAt ? format(ev.startAt, "d MMM yyyy") : ""}</option>)}</select>
             <input type="email" aria-label="Invitee email" placeholder="TOTS-OS account email" value={eventInviteEmail} onChange={e => setEventInviteEmail(e.target.value)} className="w-full rounded-xl border p-3 text-sm" />
             <label className="flex gap-2 text-sm"><input type="checkbox" checked={eventInviteNotice} onChange={e => setEventInviteNotice(e.target.checked)} />Request email notifications</label>
             <button type="button" disabled={sharingBusy} onClick={() => void sendShareInvite("event")} className="rounded-xl bg-stone-900 px-5 py-3 text-xs font-bold text-white disabled:opacity-50">Invite to event</button>
             <SharingInvitations rows={sharingRows} busy={sharingBusy} error={sharingError} onRespond={respondShareInvite} onRefresh={() => void refreshSharing()} />
-          </div>
+          </div></details>
         )}
 
         {/* ====================================================
@@ -6169,7 +6332,7 @@ export default function CalendarPage() {
                 y:
                   12,
               }}
-              className="relative z-10 max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-[2rem] bg-white p-6 shadow-2xl sm:p-8"
+              className="relative z-10 max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-6"
             >
               <div className="mb-7 flex items-start justify-between">
                 <div>
@@ -6177,7 +6340,7 @@ export default function CalendarPage() {
                     Schedule
                   </p>
 
-                  <h2 className="text-3xl font-serif text-[#183E31]">
+                  <h2 className="text-2xl font-semibold tracking-tight text-[#183E31]">
                     {viewMode ===
                     "CREATE"
                       ? "New Event"
@@ -7168,7 +7331,7 @@ function StatCard({
         className="mb-6 text-stone-300"
       />
 
-      <p className="text-3xl font-serif text-[#183E31]">
+      <p className="text-2xl font-semibold tracking-tight text-[#183E31]">
         {value}
       </p>
 

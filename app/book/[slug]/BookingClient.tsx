@@ -534,6 +534,9 @@ export default function BookingClient({
 
       // Paid appointments must use verified Stripe Checkout, never the free-booking endpoint.
       if (requiresPayment) {
+        if (window.self !== window.top) {
+          throw new Error("Please open the booking page in a new tab to complete secure online payment.");
+        }
         if (!paymentsTestEnabled) throw new Error("Online booking payments are not available yet. Please contact the business.");
         const checkoutResponse = await fetch("/api/bookings/checkout", {
           method: "POST", headers: { "Content-Type": "application/json" },
@@ -698,13 +701,13 @@ export default function BookingClient({
     <div>
       {servicesLoadFailed && <p role="alert" className="mb-6 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">Services are temporarily unavailable. Please try again later.</p>}
       {services.length > 0 && (
-        <section className="mb-8 rounded-2xl border border-stone-200 bg-stone-50 p-5">
+        <section className="mb-5 rounded-xl border border-stone-200 bg-white p-3 sm:p-4">
           <p className="text-[10px] font-bold uppercase tracking-widest text-[#0F3D32]">Choose your treatment or service</p>
           <h2 className="mt-1 text-xl font-semibold text-stone-900">What would you like to book?</h2>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
             {services.map((service) => {
               const due = service.payment_rule === "full" ? service.price_pence : service.payment_rule === "fixed" ? service.deposit_value : service.payment_rule === "percentage" ? Math.ceil(service.price_pence * service.deposit_value / 100) : 0;
-              return <button key={service.id} type="button" onClick={() => { setSelectedServiceId(service.id); setSelectedTime(""); setPayOnline(false); }} className={`rounded-xl border p-4 text-left transition ${selectedServiceId === service.id ? "border-[#0F3D32] bg-emerald-50" : "border-stone-200 bg-white hover:border-[#0F3D32]"}`}>
+              return <button key={service.id} aria-pressed={selectedServiceId === service.id} type="button" onClick={() => { setSelectedServiceId(service.id); setSelectedTime(""); setPayOnline(false); }} className={`rounded-xl border p-3 text-left transition ${selectedServiceId === service.id ? "border-[#0F3D32] bg-emerald-50" : "border-stone-200 bg-white hover:border-[#0F3D32]"}`}>
                 <span className="block font-semibold text-stone-900">{service.name}</span>
                 {service.description && <span className="mt-1 block text-xs text-stone-500">{service.description}</span>}
                 <span className="mt-2 block text-sm text-stone-700">{service.duration_minutes} min · {money(service.price_pence)}</span>
@@ -712,21 +715,21 @@ export default function BookingClient({
               </button>;
             })}
           </div>
-          <p className="mt-4 text-xs text-amber-800">Select a service to see its duration and payment requirement. Choose your preferred payment method where available.</p>
+          <p className="mt-4 text-xs text-stone-600">Select a service to see its duration and payment requirement. Choose your preferred payment method where available.</p>
         </section>
       )}
-      <div className="grid gap-8 md:grid-cols-2">
+      <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
 
       {/* ==================================================
           DATE
       ================================================== */}
 
       <div>
-        <div className="mb-5 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between">
 
           <div>
             <p className="text-[9px] font-black uppercase tracking-[0.2em] text-[#0F3D32]">
-              Step 1
+              {services.length > 0 ? "Step 2" : "Step 1"}
             </p>
 
             <h2 className="mt-1 text-lg font-semibold">
@@ -778,7 +781,7 @@ export default function BookingClient({
           </div>
         </div>
 
-        <div className="grid gap-3">
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-1">
 
           {dates.length ===
             0 && (
@@ -804,10 +807,10 @@ export default function BookingClient({
                     date
                   )
                 }
-                className={`rounded-2xl border p-4 text-left transition ${
+                className={`rounded-xl border p-3 text-left transition ${
                   selectedDate ===
                   date
-                    ? "border-stone-900 bg-stone-900 text-white"
+                    ? "border-[#0F3D32] bg-[#0F3D32] text-white"
                     : "border-stone-200 bg-white hover:border-stone-400"
                 }`}
               >
@@ -843,7 +846,7 @@ export default function BookingClient({
 
         <div className="mb-5">
           <p className="text-[9px] font-black uppercase tracking-[0.2em] text-[#0F3D32]">
-            Step 2
+            {services.length > 0 ? "Step 3" : "Step 2"}
           </p>
 
           <h2 className="mt-1 text-lg font-semibold">
@@ -851,24 +854,24 @@ export default function BookingClient({
           </h2>
         </div>
 
-        <div className="mb-6 grid grid-cols-2 gap-3">
+        <div className="mb-4 grid grid-cols-3 gap-2">
 
           {serviceCheckoutNotReady ? (
-            <p className="col-span-2 rounded-2xl bg-stone-50 p-5 text-sm text-stone-500">
+            <p className="col-span-full rounded-xl bg-stone-50 p-5 text-sm text-stone-500">
               Please select a service first.
             </p>
           ) : availabilityLoading ? (
-            <p className="col-span-2 rounded-2xl bg-stone-50 p-5 text-sm text-stone-500">
+            <p className="col-span-full rounded-xl bg-stone-50 p-5 text-sm text-stone-500">
               Checking available appointments…
             </p>
           ) : availabilityError ? (
-            <p className="col-span-2 rounded-2xl bg-red-50 p-5 text-sm text-red-700">
+            <p className="col-span-full rounded-xl bg-red-50 p-5 text-sm text-red-700">
               {availabilityError}
             </p>
           ) : selectedDate &&
           availableTimes.length ===
             0 ? (
-            <p className="col-span-2 rounded-2xl bg-stone-50 p-5 text-sm text-stone-500">
+            <p className="col-span-full rounded-xl bg-stone-50 p-5 text-sm text-stone-500">
               There are no
               available times
               remaining on this
@@ -892,7 +895,7 @@ export default function BookingClient({
                   className={`rounded-xl border p-3 text-sm font-semibold transition ${
                     selectedTime ===
                     time
-                      ? "border-stone-900 bg-stone-900 text-white"
+                      ? "border-[#0F3D32] bg-[#0F3D32] text-white"
                       : "border-stone-200 hover:border-stone-900"
                   }`}
                 >
@@ -903,7 +906,7 @@ export default function BookingClient({
               )
             )
           ) : (
-            <p className="col-span-2 rounded-2xl bg-stone-50 p-5 text-sm text-stone-500">
+            <p className="col-span-full rounded-xl bg-stone-50 p-5 text-sm text-stone-500">
               Select a date to
               view available
               times.
@@ -918,7 +921,7 @@ export default function BookingClient({
 
         {selectedDate &&
           selectedTime && (
-            <div className="mb-6 rounded-[1.5rem] border border-stone-200 bg-stone-50 p-5">
+            <div className="mb-4 rounded-xl border border-stone-200 bg-stone-50 p-4">
 
               <p className="mb-4 text-[9px] font-black uppercase tracking-[0.2em] text-[#0F3D32]">
                 Your Booking
@@ -1002,7 +1005,7 @@ export default function BookingClient({
                       className={`rounded-xl border px-4 py-2 text-sm ${
                         meetingOption ===
                         "online"
-                          ? "border-stone-900 bg-stone-900 text-white"
+                          ? "border-[#0F3D32] bg-[#0F3D32] text-white"
                           : "border-stone-200 bg-white"
                       }`}
                     >
@@ -1019,7 +1022,7 @@ export default function BookingClient({
                       className={`rounded-xl border px-4 py-2 text-sm ${
                         meetingOption ===
                         "in_person"
-                          ? "border-stone-900 bg-stone-900 text-white"
+                          ? "border-[#0F3D32] bg-[#0F3D32] text-white"
                           : "border-stone-200 bg-white"
                       }`}
                     >
@@ -1059,10 +1062,12 @@ export default function BookingClient({
             CUSTOMER DETAILS
         ================================================== */}
 
-        <div className="space-y-3">
-
-          <input
-            className="w-full rounded-xl border border-stone-200 bg-white p-4 text-sm outline-none transition focus:border-stone-900"
+        <div className="space-y-3 border-t border-stone-200 pt-4">
+          <h2 className="text-lg font-semibold text-stone-900">Your details</h2>
+          <p className="text-sm text-stone-600">Enter your contact details to complete your appointment.</p>
+          <label htmlFor="booking-name" className="block text-sm font-medium">Full name *</label>
+          <input id="booking-name"
+            className="w-full rounded-xl border border-stone-200 bg-white p-3 text-base outline-none transition focus:border-stone-900"
             placeholder="Full name *"
             aria-label="Full name"
             autoComplete="name"
@@ -1081,9 +1086,10 @@ export default function BookingClient({
             }
           />
 
-          <input
+          <label htmlFor="booking-email" className="block text-sm font-medium">Email address *</label>
+          <input id="booking-email"
             type="email"
-            className="w-full rounded-xl border border-stone-200 bg-white p-4 text-sm outline-none transition focus:border-stone-900"
+            className="w-full rounded-xl border border-stone-200 bg-white p-3 text-base outline-none transition focus:border-stone-900"
             placeholder="Email address *"
             aria-label="Email address"
             autoComplete="email"
@@ -1103,7 +1109,8 @@ export default function BookingClient({
           />
 
 
-          <input
+          <label htmlFor="booking-phone" className="block text-sm font-medium">Phone number *</label>
+          <input id="booking-phone"
             type="tel"
             autoComplete="tel"
             aria-label="Phone number"
@@ -1112,7 +1119,7 @@ export default function BookingClient({
             maxLength={40}
             value={phone}
             onChange={(event) => setPhone(event.target.value)}
-            className="w-full rounded-xl border border-stone-200 bg-white p-4 text-sm outline-none transition focus:border-stone-900"
+            className="w-full rounded-xl border border-stone-200 bg-white p-3 text-base outline-none transition focus:border-stone-900"
           />
 
           <div>
@@ -1128,9 +1135,9 @@ export default function BookingClient({
               value={notes}
               onChange={(event) => setNotes(event.target.value)}
               maxLength={2000}
-              rows={4}
+              rows={3}
               placeholder="Anything the business should know before your appointment?"
-              className="w-full resize-y rounded-xl border border-stone-200 bg-white p-4 text-sm outline-none transition focus:border-stone-900"
+              className="w-full resize-y rounded-xl border border-stone-200 bg-white p-3 text-base outline-none transition focus:border-stone-900"
             />
 
             <p className="mt-1 text-xs text-stone-500">
@@ -1165,6 +1172,7 @@ export default function BookingClient({
               {!paymentsTestEnabled && <p className="mt-2 text-xs font-semibold">Online payments are not enabled yet. Contact the business to book.</p>}
             </div>
           )}
+          {requiresPayment && <a href="?embed=false" target="_blank" rel="noopener noreferrer" className="block text-sm font-semibold text-[#0F3D32] underline">Open booking in a new tab for secure payment if embedded</a>}
           <button
             type="button"
             onClick={() =>
@@ -1178,9 +1186,10 @@ export default function BookingClient({
               !selectedDate ||
               !selectedTime ||
               !name.trim() ||
-              !email.trim()
+              !email.trim() ||
+              !phone.trim()
             }
-            className="w-full rounded-xl bg-stone-900 p-4 text-sm font-semibold text-white transition hover:bg-stone-800 disabled:cursor-not-allowed disabled:opacity-40"
+            className="w-full rounded-xl bg-[#0F3D32] p-4 text-sm font-semibold text-white transition hover:bg-[#195747] disabled:cursor-not-allowed disabled:opacity-40"
           >
             {loading
               ? "Please wait..."

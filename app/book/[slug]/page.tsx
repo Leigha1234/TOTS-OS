@@ -3,6 +3,7 @@ import BookingClient from "./BookingClient";
 import { createClient } from "@/lib/auth";
 
 interface PageProps {
+  searchParams: Promise<{ embed?: string | string[] }>;
   params: Promise<{
     slug: string;
   }>;
@@ -10,8 +11,10 @@ interface PageProps {
 
 export default async function BookingPage({
   params,
+  searchParams,
 }: PageProps) {
   const { slug } = await params;
+  const embedded = (await searchParams).embed === "true";
 
   const supabase = await createClient();
 
@@ -118,113 +121,34 @@ export default async function BookingPage({
   // ==================================================
 
   return (
-    <main className="min-h-screen bg-[#F9F9F7] px-4 py-8 sm:px-6 sm:py-12 lg:px-8 lg:py-16">
+    <main className={embedded ? "bg-white px-3 py-4 sm:px-6" : "min-h-screen bg-[#F9F9F7] px-4 py-6 sm:py-10"}>
       <div className="mx-auto max-w-5xl">
-
-        {/* ============================================
-            BOOKING CARD
-        ============================================ */}
-
-        <div className="overflow-hidden rounded-[2rem] border border-stone-100 bg-white shadow-[0_40px_100px_-40px_rgba(0,0,0,0.15)] sm:rounded-[3rem]">
-
-          {/* ==========================================
-              HEADER
-          ========================================== */}
-
-          <div className="border-b border-stone-100 px-6 py-8 sm:px-10 sm:py-10 lg:px-12">
-
-            <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-
-              {/* OWNER AVATAR */}
-
-              {ownerData.avatar_url ? (
-                <img
-                  src={ownerData.avatar_url}
-                  alt={
-                    ownerData.full_name ||
-                    "Booking page owner"
-                  }
-                  className="h-16 w-16 shrink-0 rounded-2xl object-cover ring-1 ring-stone-100"
-                />
-              ) : (
-                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-[#0F3D32]/15 text-xl font-bold text-[#6B705C]">
-                  {ownerData.full_name
-                    ?.charAt(0)
-                    ?.toUpperCase() || "T"}
-                </div>
-              )}
-
-              {/* TITLE */}
-
-              <div className="min-w-0">
-
-                <p className="mb-2 text-[10px] font-black uppercase tracking-[0.25em] text-[#0F3D32]">
-                  Online Booking
-                </p>
-
-                <h1 className="text-3xl font-semibold tracking-tight text-stone-900 sm:text-4xl">
-                  {bookingPage.title}
-                </h1>
-
-                {ownerData.full_name && (
-                  <p className="mt-2 text-sm text-stone-400">
-                    With{" "}
-                    <span className="font-semibold text-stone-600">
-                      {ownerData.full_name}
-                    </span>
-                  </p>
-                )}
-
-              </div>
-            </div>
-          </div>
-
-          {/* ==========================================
-              DESCRIPTION
-          ========================================== */}
-
-          {bookingPage.description && (
-            <div className="border-b border-stone-100 px-6 py-6 sm:px-10 lg:px-12">
-              <p className="max-w-3xl text-sm leading-7 text-stone-500">
-                {bookingPage.description}
-              </p>
-            </div>
-          )}
-
-          {/* ==========================================
-              BOOKING INTERFACE
-          ========================================== */}
-
-          <div className="px-6 py-8 sm:px-10 sm:py-10 lg:px-12">
-
-            {(bookingPage.price_pence > 0 || bookingPage.payment_policy) && (
-              <div className="mb-6 rounded-2xl border border-emerald-100 bg-emerald-50/50 p-5">
-                {bookingPage.price_pence > 0 && <p className="font-semibold text-[#183E31]">Appointment price: £{(bookingPage.price_pence / 100).toFixed(2)}</p>}
-                {bookingPage.payment_policy && <p className="mt-2 whitespace-pre-wrap text-sm text-stone-600">{bookingPage.payment_policy}</p>}
-                <p className="mt-2 text-xs text-stone-500">{bookingPage.payment_requirement === "none" ? "No payment is required to book." : "A secure payment may be required before confirmation."}</p>
+        <div className={embedded ? "bg-white" : "rounded-2xl border border-stone-200 bg-white shadow-sm"}>
+          <header className="flex items-center gap-3 border-b border-stone-100 px-3 py-4 sm:px-6">
+            {ownerData.avatar_url ? (
+              <img src={ownerData.avatar_url} alt="" className="h-12 w-12 shrink-0 rounded-xl object-cover" />
+            ) : (
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-xl font-bold text-[#0F3D32]">
+                {(ownerData.full_name || bookingPage.title).charAt(0).toUpperCase()}
               </div>
             )}
-            <BookingClient
-              bookingPage={bookingPage}
-              services={services || []}
-              servicesLoadFailed={Boolean(servicesError)}
-              owner={ownerData}
-            />
-
+            <div className="min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#0F3D32]">Online booking</p>
+              <h1 className="text-xl font-semibold tracking-tight text-stone-900 sm:text-2xl">{bookingPage.title}</h1>
+              {ownerData.full_name && <p className="text-sm text-stone-600">{ownerData.full_name}</p>}
+            </div>
+          </header>
+          <div className="px-3 py-4 sm:px-6 sm:py-5">
+            {bookingPage.description && <p className="mb-4 text-sm leading-relaxed text-stone-600">{bookingPage.description}</p>}
+            {!servicesError && !services?.length && bookingPage.price_pence > 0 && <p className="mb-3 text-sm font-semibold text-[#0F3D32]">Appointment price: £{(bookingPage.price_pence / 100).toFixed(2)}</p>}
+            {bookingPage.payment_policy && <details className="mb-4 rounded-xl border border-stone-200 bg-stone-50 px-4 py-3 text-sm text-stone-700">
+              <summary className="cursor-pointer font-medium">Payment and cancellation policy</summary>
+              <p className="mt-3 whitespace-pre-wrap leading-relaxed">{bookingPage.payment_policy}</p>
+            </details>}
+            <BookingClient bookingPage={bookingPage} services={services || []} servicesLoadFailed={Boolean(servicesError)} owner={ownerData} />
           </div>
         </div>
-
-        {/* ============================================
-            FOOTER
-        ============================================ */}
-
-        <div className="mt-6 text-center">
-
-          <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-stone-300">
-            Booking powered by ORBI.
-          </p>
-
-        </div>
+        <p className="mt-4 text-center text-xs text-stone-500">Booking powered by ORBI.</p>
       </div>
     </main>
   );

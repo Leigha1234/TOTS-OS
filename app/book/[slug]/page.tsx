@@ -68,7 +68,7 @@ export default async function BookingPage({
   // Load public services independently. Existing single-service pages still work.
   const { data: services, error: servicesError } = await supabase
     .from("booking_services")
-    .select("id,name,description,duration_minutes,price_pence,payment_rule,deposit_value,sort_order")
+    .select("id,name,description,duration_minutes,buffer_before_minutes,buffer_after_minutes,price_pence,payment_rule,deposit_value,sort_order")
     .eq("booking_page_id", bookingPage.id)
     .eq("is_active", true)
     .order("sort_order", { ascending: true });

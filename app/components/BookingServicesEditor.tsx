@@ -10,6 +10,8 @@ type Service = {
   name: string;
   description: string;
   duration_minutes: number;
+  buffer_before_minutes: number;
+  buffer_after_minutes: number;
   price_pence: number;
   payment_rule: Rule;
   deposit_value: number;
@@ -22,6 +24,8 @@ const blank: Draft = {
   name: "",
   description: "",
   duration_minutes: 60,
+  buffer_before_minutes: 0,
+  buffer_after_minutes: 0,
   price_pence: 0,
   payment_rule: "none",
   deposit_value: 0,
@@ -43,6 +47,36 @@ function poundsToPence(value: string): number | null {
 export default function BookingServicesEditor({ bookingPageId }: { bookingPageId: string }) {
   const [rows, setRows] = useState<Service[]>([]);
   const [draft, setDraft] = useState<Draft>(blank);
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  function resetEditor() {
+    setEditingId(null);
+    setDraft({ ...blank });
+    setPriceInput("");
+    setDepositInput("");
+    setError("");
+    setMessage("");
+  }
+
+  function editService(row: Service) {
+    const { id, booking_page_id, ...values } = row;
+    setEditingId(id);
+    setDraft({
+      ...values,
+      buffer_before_minutes: row.buffer_before_minutes ?? 0,
+      buffer_after_minutes: row.buffer_after_minutes ?? 0,
+    });
+    setPriceInput((row.price_pence / 100).toFixed(2));
+    setDepositInput(
+      row.payment_rule === "fixed"
+        ? (row.deposit_value / 100).toFixed(2)
+        : row.payment_rule === "percentage"
+          ? String(row.deposit_value)
+          : ""
+    );
+    setError("");
+    setMessage("");
+  }
   const [priceInput, setPriceInput] = useState("");
   const [depositInput, setDepositInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -81,6 +115,18 @@ export default function BookingServicesEditor({ bookingPageId }: { bookingPageId
     if (!Number.isInteger(draft.duration_minutes) || draft.duration_minutes < 5 || draft.duration_minutes > 1440) {
       setError("Duration must be 5–1440 whole minutes."); return;
     }
+    if (
+      !Number.isInteger(draft.buffer_before_minutes) ||
+      !Number.isInteger(draft.buffer_after_minutes) ||
+      draft.buffer_before_minutes < 0 ||
+      draft.buffer_after_minutes < 0 ||
+      draft.buffer_before_minutes > 1440 ||
+      draft.buffer_after_minutes > 1440
+    ) {
+      setError("Buffers must be between 0 and 1440 whole minutes.");
+      return;
+    }
+
     if (draft.payment_rule !== "none" && pricePence <= 0) {
       setError("Paid services need a price."); return;
     }
@@ -94,20 +140,34 @@ export default function BookingServicesEditor({ bookingPageId }: { bookingPageId
     setBusy(true);
     try {
       const db = createClient();
-      const { error: insertError } = await db.from("booking_services").insert({
-        ...draft,
+      const payload = {
         name: draft.name.trim(),
+        description: draft.description.trim(),
+        duration_minutes: draft.duration_minutes,
+        buffer_before_minutes: draft.buffer_before_minutes,
+        buffer_after_minutes: draft.buffer_after_minutes,
         price_pence: pricePence,
+        payment_rule: draft.payment_rule,
         deposit_value: depositValue ?? 0,
-        booking_page_id: bookingPageId,
-        sort_order: rows.length,
-      });
+      };
+
+      const { error: insertError } = editingId
+        ? await db.from("booking_services")
+            .update(payload)
+            .eq("id", editingId)
+            .eq("booking_page_id", bookingPageId)
+            .select("id")
+            .single()
+        : await db.from("booking_services").insert({
+            ...payload,
+            is_active: true,
+            booking_page_id: bookingPageId,
+            sort_order: rows.length,
+          });
       if (insertError) setError(insertError.message);
       else {
-        setDraft(blank);
-        setPriceInput("");
-        setDepositInput("");
-        setMessage("Service saved successfully. Active services are available to the public booking flow when that flow is enabled.");
+        resetEditor();
+        setMessage(editingId ? "Service updated successfully." : "Service added successfully.");
         await load();
       }
     } finally {
@@ -150,8 +210,25 @@ export default function BookingServicesEditor({ bookingPageId }: { bookingPageId
                       ? `${money(row.deposit_value)} deposit`
                       : `${row.deposit_value}% deposit`}
               </div>
+              <div className="mt-1 text-xs text-[#446D59]">
+                Preparation: {row.buffer_before_minutes ?? 0} min
+                {" · "}Changeover: {row.buffer_after_minutes ?? 0} min
+                {" · "}Calendar time: {
+                  row.duration_minutes +
+                  (row.buffer_before_minutes ?? 0) +
+                  (row.buffer_after_minutes ?? 0)
+                } min
+              </div>
             </div>
-            <div className="flex gap-2 items-center">
+            <div className="flex flex-wrap gap-2 items-center">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => editService(row)}
+                className="rounded-lg border border-[#103F33] px-3 py-2 text-xs font-semibold text-[#103F33]"
+              >
+                Edit service
+              </button>
             {row.price_pence > 0 && <select className="form-input" aria-label="Payment option" value={row.payment_rule} onChange={e => { const rule = e.target.value as Rule; if (["none","full","in_person","choice"].includes(rule)) void update(row, {payment_rule: rule, deposit_value: 0}); }}><option value="none">No upfront payment</option><option value="in_person">Pay at appointment</option><option value="choice">Customer chooses</option><option value="full">Pay online</option>{["fixed","percentage"].includes(row.payment_rule) && <option value={row.payment_rule}>Existing deposit</option>}</select>}
             <label className="text-xs flex items-center gap-2">
               <input type="checkbox" checked={row.is_active} onChange={(e) => void update(row, { is_active: e.target.checked })} />
@@ -161,16 +238,69 @@ export default function BookingServicesEditor({ bookingPageId }: { bookingPageId
         ))}
       </div>
 
-      <div className="mt-6 grid gap-4 md:grid-cols-2">
+      <div className="mt-6 flex items-center justify-between">
+        <h4 className="font-semibold text-[#183E31]">
+          {editingId ? "Edit existing service" : "Add a new service"}
+        </h4>
+        {editingId && (
+          <button type="button" disabled={busy} onClick={resetEditor}
+            className="text-sm text-stone-500 underline">
+            Cancel editing
+          </button>
+        )}
+      </div>
+
+      <div className="mt-4 grid gap-4 md:grid-cols-2">
         <label className="text-sm">Service name
           <input className="form-input mt-2" placeholder="e.g. Lash lift" value={draft.name}
             onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} />
         </label>
-        <label className="text-sm">Duration (minutes)
+        <label className="text-sm">Customer appointment duration (minutes)
           <input className="form-input mt-2" type="number" min="5" max="1440" step="1"
             value={draft.duration_minutes}
             onChange={(e) => setDraft((d) => ({ ...d, duration_minutes: Number(e.target.value) }))} />
         </label>
+        <label className="text-sm">Preparation buffer (minutes)
+          <input className="form-input mt-2" type="number" min="0" max="1440" step="1"
+            value={draft.buffer_before_minutes}
+            onChange={(e) => setDraft((d) => ({
+              ...d, buffer_before_minutes: Number(e.target.value)
+            }))} />
+          <span className="mt-1 block text-xs text-stone-500">
+            Private preparation time before the appointment.
+          </span>
+        </label>
+
+        <label className="text-sm">Changeover buffer (minutes)
+          <input className="form-input mt-2" type="number" min="0" max="1440" step="1"
+            value={draft.buffer_after_minutes}
+            onChange={(e) => setDraft((d) => ({
+              ...d, buffer_after_minutes: Number(e.target.value)
+            }))} />
+          <span className="mt-1 block text-xs text-stone-500">
+            Private time after the appointment for cleaning or resetting.
+          </span>
+        </label>
+
+        <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-4 md:col-span-2">
+          <p className="text-sm font-semibold text-[#183E31]">Appointment breakdown</p>
+          <div className="mt-2 space-y-1 text-sm text-[#52665B]">
+            <p>Customer appointment: {draft.duration_minutes} minutes</p>
+            <p>Preparation: {draft.buffer_before_minutes} minutes</p>
+            <p>Changeover: {draft.buffer_after_minutes} minutes</p>
+            <p className="font-semibold text-[#183E31]">
+              Total calendar time: {
+                draft.duration_minutes +
+                draft.buffer_before_minutes +
+                draft.buffer_after_minutes
+              } minutes
+            </p>
+          </div>
+          <p className="mt-2 text-xs text-stone-500">
+            Buffers are intended for internal scheduling, not customer treatment time.
+          </p>
+        </div>
+
         <label className="text-sm">Price (£)
           <input className="form-input mt-2" type="text" inputMode="decimal" placeholder="e.g. 45.00"
             value={priceInput} onChange={(e) => setPriceInput(e.target.value)} />
@@ -204,7 +334,7 @@ export default function BookingServicesEditor({ bookingPageId }: { bookingPageId
       {message && <p className="mt-3 text-sm text-green-800">{message}</p>}
       <button type="button" disabled={busy || !bookingPageId} onClick={() => void add()}
         className="mt-4 rounded-xl bg-[#103F33] px-6 py-3 text-sm font-semibold text-white disabled:opacity-50">
-        {busy ? "Saving…" : "Add service"}
+        {busy ? "Saving…" : editingId ? "Save changes" : "Add service"}
       </button>
     </section>
   );

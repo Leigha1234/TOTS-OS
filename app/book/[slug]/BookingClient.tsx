@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 
-import { createClient } from "@/lib/auth";
+
 
 // ==================================================
 // TYPES
@@ -24,6 +24,8 @@ interface PublicBookingService {
   name: string;
   description: string;
   duration_minutes: number;
+  buffer_before_minutes: number;
+  buffer_after_minutes: number;
   price_pence: number;
   payment_rule: "none" | "fixed" | "percentage" | "full" | "in_person" | "choice";
   deposit_value: number;
@@ -43,6 +45,8 @@ interface BookingClientProps {
     deposit_type?: "fixed" | "percentage";
     deposit_value?: number;
     duration_minutes: number;
+    buffer_before_minutes: number;
+    buffer_after_minutes: number;
 
     location_type: string;
 
@@ -169,10 +173,13 @@ export default function BookingClient({
     setWeekOffset,
   ] = useState(0);
 
-  const [
-    bookedTimes,
-    setBookedTimes,
-  ] = useState<string[]>([]);
+  const [availableSlots, setAvailableSlots] = useState<
+    { slot_time: string; start_time: string }[]
+  >([]);
+
+  const [availabilityLoading, setAvailabilityLoading] = useState(false);
+  const [availabilityError, setAvailabilityError] = useState("");
+  const [loadedAvailabilityKey, setLoadedAvailabilityKey] = useState("");
 
   const [selectedServiceId, setSelectedServiceId] = useState("");
   const selectedService = services.find((service) => service.id === selectedServiceId);
@@ -234,105 +241,85 @@ export default function BookingClient({
   ]);
 
   // ==================================================
-  // LOAD EXISTING BOOKINGS
+  // LOAD SECURE PUBLIC AVAILABILITY
   // ==================================================
 
+  const availabilityKey = JSON.stringify([
+    bookingPage.id,
+    selectedServiceId,
+    selectedDate,
+  ]);
+
   useEffect(() => {
-    async function loadBookedTimes() {
-      if (
-        !selectedDate
-      ) {
-        setBookedTimes([]);
+    setAvailableSlots([]);
+    setAvailabilityError("");
+    setLoadedAvailabilityKey("");
+    setSelectedTime("");
 
-        return;
-      }
+    if (!selectedDate || serviceCheckoutNotReady || servicesLoadFailed) {
+      setAvailabilityLoading(false);
+      return;
+    }
 
-      const supabase =
-        createClient();
+    const controller = new AbortController();
 
+    setAvailabilityLoading(true);
+
+    async function loadAvailability() {
       try {
-        const startOfDay =
-          new Date(
-            `${selectedDate}T00:00:00`
-          ).toISOString();
+        const response = await fetch("/api/bookings/availability", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          cache: "no-store",
+          signal: controller.signal,
+          body: JSON.stringify({
+            bookingPageId: bookingPage.id,
+            serviceId: selectedServiceId || null,
+            date: selectedDate,
+          }),
+        });
 
-        const endOfDay =
-          new Date(
-            `${selectedDate}T23:59:59`
-          ).toISOString();
+        const result = await response.json();
 
-        const {
-          data,
-          error,
-        } = await supabase
-          .from("events")
-          .select(
-            "start_time,end_time"
-          )
-          .eq(
-            "user_id",
-            bookingPage.user_id
-          )
-          .lt(
-            "start_time",
-            endOfDay
-          )
-          .gt(
-            "end_time",
-            startOfDay
+        if (!response.ok || !Array.isArray(result.slots)) {
+          throw new Error(
+            result.error || "Unable to load availability"
           );
-
-        if (error) {
-          console.error(
-            "LOAD BOOKED TIMES ERROR:",
-            error
-          );
-
-          setBookedTimes([]);
-
-          return;
         }
 
-        setBookedTimes(
-          (
-            data || []
-          ).map(
-            (
-              event: any
-            ) =>
-              new Date(
-                event.start_time
-              ).toLocaleTimeString(
-                "en-GB",
-                {
-                  hour:
-                    "2-digit",
+        if (!controller.signal.aborted) {
+          setAvailableSlots(result.slots);
+          setLoadedAvailabilityKey(availabilityKey);
+        }
 
-                  minute:
-                    "2-digit",
-
-                  hour12:
-                    false,
-                }
-              )
-          )
-        );
       } catch (error) {
-        console.error(
-          "LOAD BOOKED TIMES ERROR:",
-          error
-        );
-
-        setBookedTimes(
-          []
-        );
+        if (!controller.signal.aborted) {
+          console.error("Availability error:", error);
+          setAvailableSlots([]);
+          setAvailabilityError(
+            "Unable to load appointments. Please select the date again."
+          );
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setAvailabilityLoading(false);
+        }
       }
     }
 
-    void loadBookedTimes();
+    void loadAvailability();
+
+    return () => controller.abort();
+
   }, [
+    bookingPage.id,
     selectedDate,
-    bookingPage.user_id,
+    selectedServiceId,
+    serviceCheckoutNotReady,
+    servicesLoadFailed,
+    availabilityKey,
   ]);
 
   // ==================================================
@@ -455,144 +442,13 @@ export default function BookingClient({
   // AVAILABLE TIMES
   // ==================================================
 
-  const availableTimes =
-    useMemo(() => {
-      if (
-        !selectedDate
-      ) {
-        return [];
-      }
+  const availableTimes = useMemo(
+    () => loadedAvailabilityKey === availabilityKey
+      ? [...new Set(availableSlots.map(slot => slot.slot_time))].sort()
+      : [],
+    [availableSlots, loadedAvailabilityKey, availabilityKey]
+  );
 
-      const selected =
-        new Date(
-          `${selectedDate}T00:00:00`
-        );
-
-      const day =
-        selected
-          .toLocaleDateString(
-            "en-GB",
-            {
-              weekday:
-                "short",
-            }
-          )
-          .toLowerCase()
-          .slice(
-            0,
-            3
-          );
-
-      const slots:
-        string[] = [];
-
-      const ranges =
-        bookingPage.availability?.[selectedDate] ?? bookingPage.availability?.[day] ?? [];
-
-      const now =
-        Date.now();
-
-      const minimumBookingTime =
-        now +
-        bookingPage.min_notice_hours *
-          60 *
-          60 *
-          1000;
-
-      ranges.forEach(
-        (range) => {
-          const [
-            startHour,
-            startMinute,
-          ] =
-            range.start
-              .split(":")
-              .map(Number);
-
-          const [
-            endHour,
-            endMinute,
-          ] =
-            range.end
-              .split(":")
-              .map(Number);
-
-          let currentMinutes =
-            startHour *
-              60 +
-            startMinute;
-
-          const endMinutes =
-            endHour *
-              60 +
-            endMinute;
-
-          while (
-            currentMinutes +
-              serviceDuration <=
-            endMinutes
-          ) {
-            const hours =
-              Math.floor(
-                currentMinutes /
-                  60
-              )
-                .toString()
-                .padStart(
-                  2,
-                  "0"
-                );
-
-            const minutes =
-              (
-                currentMinutes %
-                60
-              )
-                .toString()
-                .padStart(
-                  2,
-                  "0"
-                );
-
-            const slotTime =
-              `${hours}:${minutes}`;
-
-            const slotDateTime =
-              new Date(
-                `${selectedDate}T${slotTime}:00`
-              );
-
-            const respectsNotice =
-              slotDateTime.getTime() >=
-              minimumBookingTime;
-
-            if (
-              respectsNotice &&
-              !bookedTimes.includes(
-                slotTime
-              )
-            ) {
-              slots.push(
-                slotTime
-              );
-            }
-
-            currentMinutes +=
-              serviceDuration;
-          }
-        }
-      );
-
-      return Array.from(
-        new Set(slots)
-      );
-    }, [
-      selectedDate,
-      bookingPage.availability,
-      serviceDuration,
-      bookingPage.min_notice_hours,
-      bookedTimes,
-    ]);
 
   // ==================================================
   // CREATE BOOKING
@@ -637,80 +493,32 @@ export default function BookingClient({
     );
 
     try {
-      const supabase =
-        createClient();
+      const selectedSlot =
+        loadedAvailabilityKey === availabilityKey
+          ? availableSlots.find(
+              slot => slot.slot_time === selectedTime
+            )
+          : undefined;
 
-      const start =
-        new Date(
-          `${selectedDate}T${selectedTime}:00`
-        );
-
-      const end =
-        new Date(
-          start.getTime() +
-            serviceDuration *
-              60000
-        );
-
-      // ==============================================
-      // DOUBLE CHECK SLOT IS STILL AVAILABLE
-      // ==============================================
-
-      const {
-        data:
-          conflictingEvents,
-        error:
-          conflictError,
-      } = await supabase
-        .from("events")
-        .select(
-          "id,start_time,end_time"
-        )
-        .eq(
-          "user_id",
-          bookingPage.user_id
-        )
-        .lt(
-          "start_time",
-          end.toISOString()
-        )
-        .gt(
-          "end_time",
-          start.toISOString()
-        );
-
-      if (
-        conflictError
-      ) {
-        console.error(
-          "BOOKING CONFLICT CHECK ERROR:",
-          conflictError
-        );
-
+      if (!selectedSlot || availabilityLoading) {
+        setSelectedTime("");
         throw new Error(
-          "We couldn't confirm this time is still available."
+          "Please select an available appointment time again."
         );
       }
 
-      if (
-        conflictingEvents &&
-        conflictingEvents.length >
-          0
-      ) {
-        setSelectedTime(
-          ""
-        );
+      const start = new Date(selectedSlot.start_time);
 
-        setMessage(
-          "Sorry, that time has just been booked. Please choose another."
-        );
-
-        return;
+      if (!Number.isFinite(start.getTime())) {
+        throw new Error("Invalid appointment time.");
       }
 
-      // ==============================================
-      // LOCATION
-      // ==============================================
+      const end = new Date(
+        start.getTime() + serviceDuration * 60000
+      );
+
+      // The booking and checkout endpoints perform the
+      // authoritative conflict checks inside the database.
 
       const location =
         meetingOption ===
@@ -809,7 +617,7 @@ export default function BookingClient({
                   selectedTime,
 
                 duration:
-                  bookingPage.duration_minutes,
+                  serviceDuration,
 
                 location,
 
@@ -968,7 +776,7 @@ export default function BookingClient({
               Duration:
             </strong>{" "}
             {
-              bookingPage.duration_minutes
+              serviceDuration
             }{" "}
             minutes
           </p>
@@ -1155,7 +963,19 @@ export default function BookingClient({
 
         <div className="mb-6 grid grid-cols-2 gap-3">
 
-          {selectedDate &&
+          {serviceCheckoutNotReady ? (
+            <p className="col-span-2 rounded-2xl bg-stone-50 p-5 text-sm text-stone-500">
+              Please select a service first.
+            </p>
+          ) : availabilityLoading ? (
+            <p className="col-span-2 rounded-2xl bg-stone-50 p-5 text-sm text-stone-500">
+              Checking available appointments…
+            </p>
+          ) : availabilityError ? (
+            <p className="col-span-2 rounded-2xl bg-red-50 p-5 text-sm text-red-700">
+              {availabilityError}
+            </p>
+          ) : selectedDate &&
           availableTimes.length ===
             0 ? (
             <p className="col-span-2 rounded-2xl bg-stone-50 p-5 text-sm text-stone-500">
@@ -1261,7 +1081,7 @@ export default function BookingClient({
                     Duration:
                   </strong>{" "}
                   {
-                    bookingPage.duration_minutes
+                    serviceDuration
                   }{" "}
                   minutes
                 </p>

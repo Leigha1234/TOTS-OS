@@ -20,16 +20,47 @@ export async function POST(request: Request) {
   const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
   try {
     const body = await request.json();
-    const { bookingPageId, customerName, customerEmail, startTime, meetingOption, serviceId } = body ?? {};
-    if (!uuid.test(bookingPageId ?? "") || typeof customerName !== "string" ||
-      typeof customerEmail !== "string" || typeof startTime !== "string" ||
+    const { bookingPageId, customerName, customerEmail, startTime, meetingOption, serviceId, customerPhone, appointmentNotes } = body ?? {};
+
+    if (
+      typeof customerPhone !== "string" ||
+      customerPhone.trim().length > 40 ||
+      !/^[+0-9().\s-]+$/.test(customerPhone.trim()) ||
+      customerPhone.replace(/\D/g, "").length < 7 ||
+      customerPhone.replace(/\D/g, "").length > 15 ||
+      (appointmentNotes != null &&
+        (typeof appointmentNotes !== "string" ||
+         appointmentNotes.trim().length > 2000))
+    ) {
+      return NextResponse.json(
+        { error: "Invalid phone number or appointment notes" },
+        { status: 400 }
+      );
+    }
+
+    const phone = typeof customerPhone === "string"
+      ? customerPhone.trim() || null
+      : null;
+
+    const notes = typeof appointmentNotes === "string"
+      ? appointmentNotes.trim() || null
+      : null;
+
+    if (!uuid.test(bookingPageId ?? "") || (typeof customerName !== "string" ||
+       !customerName.trim() ||
+       customerName.trim().length > 150) ||
+      (typeof customerEmail !== "string" ||
+       customerEmail.trim().length > 254 ||
+       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim())) || typeof startTime !== "string" ||
       !Number.isFinite(Date.parse(startTime)) || (serviceId != null && !uuid.test(serviceId)) || !["online", "in_person"].includes(meetingOption)) {
       return NextResponse.json({ error: "Invalid booking details" }, { status: 400 });
     }
-    const { data, error } = await db.rpc("reserve_public_service_payment", {
+    const { data, error } = await db.rpc("reserve_public_service_payment_v2", {
       p_booking_page_id: bookingPageId,
-      p_customer_name: customerName,
-      p_customer_email: customerEmail,
+      p_customer_name: customerName.trim(),
+      p_customer_email: customerEmail.trim().toLowerCase(),
+      p_customer_phone: phone,
+      p_appointment_notes: notes,
       p_start_time: startTime,
       p_meeting_option: meetingOption,
       p_booking_service_id: serviceId ?? null,

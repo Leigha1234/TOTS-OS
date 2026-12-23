@@ -203,7 +203,9 @@ function cleanRow(
         );
 
       if (
-        !header
+        !header ||
+        ["__proto__", "constructor", "prototype"]
+          .includes(header.toLowerCase())
       ) {
         return;
       }

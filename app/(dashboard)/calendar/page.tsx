@@ -72,8 +72,27 @@ type MainTab =
   | "Booking Page"
   | "Availability";
 
+interface CalendarAppointment {
+  booking_id: string;
+  customer_id: string | null;
+  customer_name: string;
+  customer_email: string;
+  customer_phone: string | null;
+  appointment_notes: string | null;
+  service_name: string;
+  start_time: string;
+  end_time: string;
+  status: string;
+  buffer_before_minutes: number;
+  buffer_after_minutes: number;
+  amount_paid_pence: number | null;
+  payment_status: string;
+}
+
 interface CalendarEvent {
   id: string;
+  booking_id?: string | null;
+  source?: string | null;
 
   title?: string;
   created_at?: string;
@@ -954,7 +973,7 @@ function cloneWindows(
 export default function CalendarPage() {
   const [manualOpen, setManualOpen] = useState(false);
   const [manualServices, setManualServices] = useState<{id:string; name:string; duration_minutes:number; price_pence:number; payment_rule:string}[]>([]);
-  const [manualForm, setManualForm] = useState({name:"", email:"", date:"", time:"09:00", serviceId:"", meetingOption:"in_person"});
+  const [manualForm, setManualForm] = useState({name:"", email:"", phone:"", notes:"", date:"", time:"09:00", serviceId:"", meetingOption:"in_person"});
   const [manualBusy, setManualBusy] = useState(false);
   const [manualError, setManualError] = useState("");
   const [manualSuccess, setManualSuccess] = useState("");
@@ -1129,6 +1148,78 @@ export default function CalendarPage() {
     >(
       null
     );
+
+  const [appointment, setAppointment] =
+    useState<CalendarAppointment | null>(null);
+
+  const [appointmentLoading, setAppointmentLoading] =
+    useState(false);
+
+  const [appointmentError, setAppointmentError] =
+    useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    setAppointment(null);
+    setAppointmentError(null);
+    setAppointmentLoading(false);
+
+    if (
+      !selectedEvent ||
+      selectedEvent.sharedReadOnly ||
+      selectedEvent.sourceType !== "event" ||
+      (!selectedEvent.booking_id &&
+       selectedEvent.source !== "public_booking")
+    ) {
+      return;
+    }
+
+    const eventId = selectedEvent.id;
+
+    setAppointmentLoading(true);
+
+    void (async () => {
+      try {
+        const { data, error } = await supabase.rpc(
+          "orbi_get_calendar_appointment",
+          { p_event_id: eventId }
+        );
+
+        if (!active) return;
+
+        if (error) {
+          setAppointmentError(
+            "Unable to load appointment details."
+          );
+          return;
+        }
+
+        const row = Array.isArray(data) ? data[0] : data;
+
+        if (!row) {
+          setAppointmentError(
+            "Appointment details are unavailable or you do not have permission to view them."
+          );
+          return;
+        }
+
+        setAppointment(row as CalendarAppointment);
+      } catch {
+        if (active) {
+          setAppointmentError(
+            "Unable to load appointment details."
+          );
+        }
+      } finally {
+        if (active) setAppointmentLoading(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [selectedEvent]);
 
   const [
     viewMode,
@@ -2480,7 +2571,7 @@ export default function CalendarPage() {
 
   const openManualBooking = async (day: Date = selectedDay) => {
     setActiveTab("Calendar"); setManualOpen(true); setManualError(""); setManualSuccess("");
-    setManualForm({name:"", email:"", date:format(day,"yyyy-MM-dd"), time:"09:00", serviceId:"", meetingOption:bookingPage.location_type === "in_person" ? "in_person" : "online"});
+    setManualForm({name:"", email:"", phone:"", notes:"", date:format(day,"yyyy-MM-dd"), time:"09:00", serviceId:"", meetingOption:bookingPage.location_type === "in_person" ? "in_person" : "online"});
     setManualServices([]);
     if (!bookingPage.id || !bookingPageExists) { setManualError("Create and save your booking page first."); return; }
     setManualBusy(true);
@@ -2494,6 +2585,20 @@ export default function CalendarPage() {
   const submitManualBooking = async () => {
     setManualError(""); setManualSuccess("");
     if (!bookingPage.id || !bookingPageExists || !manualForm.name.trim() || !manualForm.email.trim() || !manualForm.date || !manualForm.time) {setManualError("Complete all booking details first."); return;}
+    const phone = manualForm.phone.trim();
+    if (!/^[+0-9().\s-]+$/.test(phone) ||
+        phone.replace(/\D/g, "").length < 7 ||
+        phone.replace(/\D/g, "").length > 15 ||
+        phone.length > 40) {
+      setManualError("Enter a valid customer phone number.");
+      return;
+    }
+
+    if (manualForm.notes.trim().length > 2000) {
+      setManualError("Appointment notes must be under 2,000 characters.");
+      return;
+    }
+
     const service = manualServices.find(x=>x.id===manualForm.serviceId);
     if (manualServices.length && !service) {setManualError("Select a service."); return;}
     if (service && !["none","in_person","choice"].includes(service.payment_rule)) {setManualError("This service requires online payment. Use the public booking link."); return;}
@@ -2501,11 +2606,11 @@ export default function CalendarPage() {
     if (!Number.isFinite(start.getTime())) {setManualError("Choose a valid date and time."); return;}
     setManualBusy(true);
     try {
-      const response = await fetch("/api/bookings/create", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({bookingPageId:bookingPage.id,customerName:manualForm.name.trim(),customerEmail:manualForm.email.trim(),startTime:start.toISOString(),meetingOption:manualForm.meetingOption,serviceId:service?.id ?? null})});
+      const response = await fetch("/api/bookings/create", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({bookingPageId:bookingPage.id,customerName:manualForm.name.trim(),customerEmail:manualForm.email.trim(),customerPhone:phone,appointmentNotes:manualForm.notes.trim(),startTime:start.toISOString(),meetingOption:manualForm.meetingOption,serviceId:service?.id ?? null})});
       const result = await response.json();
       if(!response.ok || !result.bookingId) throw new Error(result.error || "Unable to create booking");
-      setManualSuccess("Appointment booked. No online payment collected or customer confirmation email sent.");
-      setManualForm(p=>({...p,name:"",email:""}));
+      setManualSuccess("Appointment booked. Confirmation emails have been queued. No online payment collected.");
+      setManualForm(p=>({...p,name:"",email:"",phone:"",notes:""}));
       await syncCalendar();
     } catch(e) {setManualError(e instanceof Error ? e.message : "Unable to create booking");} finally {setManualBusy(false);}
   };
@@ -2565,6 +2670,8 @@ export default function CalendarPage() {
     (
       event: CalendarEvent
     ) => {
+      setAppointment(null);
+      setAppointmentError(null);
       setSelectedEvent(
         event
       );
@@ -2698,6 +2805,15 @@ export default function CalendarPage() {
 
   const startEditEntry =
     () => {
+      if (
+        selectedEvent?.booking_id ||
+        selectedEvent?.source === "public_booking" ||
+        selectedEvent?.sharedReadOnly
+      ) {
+        setError("This appointment must be managed through its booking record.");
+        return;
+      }
+
       if (
         !selectedEvent
       ) {
@@ -3208,45 +3324,33 @@ export default function CalendarPage() {
   // BOOKING HELPERS
   // ==========================================================
 
-  const getBookingCustomer =
-    useCallback(
-      (
-        event:
-          | CalendarEvent
-          | null
-      ) => {
-        if (
-          !event ||
-          event.sourceType !==
-            "event" ||
-          !event.description
-        ) {
-          return null;
-        }
+  const getBookingCustomer = useCallback(
+    (event: CalendarEvent | null) => {
+      if (
+        !event ||
+        event.sharedReadOnly ||
+        !appointment ||
+        !event.booking_id ||
+        appointment.booking_id !== event.booking_id
+      ) {
+        return null;
+      }
 
-        const match =
-          event.description.match(
-            /^Booking requested by\s+(.+?)\s+\(([^()\s]+@[^()\s]+)\)/i
-          );
-
-        if (!match) {
-          return null;
-        }
-
-        return {
-          name:
-            match[1].trim(),
-          email:
-            match[2]
-              .trim()
-              .toLowerCase(),
-        };
-      },
-      []
-    );
+      return {
+        name: appointment.customer_name,
+        email: appointment.customer_email,
+      };
+    },
+    [appointment]
+  );
 
   const cancelBooking =
     async () => {
+      if (selectedEvent?.sharedReadOnly) {
+        setError("Only the booking owner can cancel this appointment.");
+        return;
+      }
+
       if (
         !selectedEvent ||
         isCancellingBooking
@@ -3269,7 +3373,7 @@ export default function CalendarPage() {
 
       if (
         !window.confirm(
-          `Cancel this meeting with ${bookingCustomer.name}? The customer will be emailed automatically.`
+          `Cancel this appointment with ${bookingCustomer.name}? The time slot will be released. No automatic refund will be processed.`
         )
       ) {
         return;
@@ -3373,6 +3477,15 @@ export default function CalendarPage() {
 
   const deleteEvent =
     async () => {
+      if (
+        selectedEvent?.booking_id ||
+        selectedEvent?.source === "public_booking" ||
+        selectedEvent?.sharedReadOnly
+      ) {
+        setError("Use the appointment cancellation controls instead.");
+        return;
+      }
+
       if (
         !selectedEvent ||
         isDeleting
@@ -4236,7 +4349,7 @@ export default function CalendarPage() {
   // ==========================================================
 
   return (
-    <div className="min-h-screen bg-[#F8F9F6] pb-24 text-[#20332D]">
+    <div className="orbi-calendar-workspace min-h-screen bg-[#F7F8F5] pb-24 text-[#20332D]">
       {/* ERROR */}
 
       {error && (
@@ -4250,7 +4363,7 @@ export default function CalendarPage() {
       ====================================================== */}
 
       <header className="border-b border-[#E1E8E1] bg-white">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-4 px-4 py-5 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-5 sm:px-6 lg:px-8">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-[#103F33]">
               Calendar
@@ -4300,9 +4413,9 @@ export default function CalendarPage() {
           NAV
       ====================================================== */}
 
-      <div className="mx-auto max-w-[1600px] px-4 pt-4 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-[1440px] px-4 pt-4 sm:px-6 lg:px-8">
         <div className="no-scrollbar overflow-x-auto">
-          <div className="flex min-w-max gap-1 rounded-2xl border border-[#E2EAE3] bg-white p-2 shadow-[0_6px_28px_rgba(16,63,51,0.05)]">
+          <div className="flex min-w-max gap-1 rounded-xl border border-[#E2EAE3] bg-white p-1 shadow-sm">
             {tabs.map(
               (
                 tab
@@ -4325,7 +4438,8 @@ export default function CalendarPage() {
                         tab.label
                       )
                     }
-                    className={`flex items-center gap-2 min-h-11 rounded-xl px-5 py-3 text-xs font-bold tracking-[0.02em] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#103F33] transition ${
+                    aria-pressed={active}
+                    className={`flex items-center gap-2 min-h-11 rounded-lg px-4 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#103F33] transition ${
                       active
                         ? "bg-[#103F33] text-white shadow-sm"
                         : "text-[#53675C] hover:bg-[#EEF3EE] hover:text-[#103F33]"
@@ -4350,7 +4464,7 @@ export default function CalendarPage() {
           CONTENT
       ====================================================== */}
 
-      <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6 lg:px-8">
+      <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6 lg:px-8">
         {/* ====================================================
             OVERVIEW
         ==================================================== */}
@@ -4360,7 +4474,7 @@ export default function CalendarPage() {
           <div className="space-y-4">
             {/* SUMMARY */}
 
-            <div className="rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)] p-6 md:p-8">
+            <div className="rounded-xl border border-[#E1EAE2] bg-white shadow-sm p-4 sm:p-5">
               <div className="flex items-start gap-4">
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#0F3D32]/10 text-[#446D59]">
                   <Sparkles
@@ -4369,11 +4483,11 @@ export default function CalendarPage() {
                 </div>
 
                 <div>
-                  <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.24em] text-[#446D59]">
-                    ORBI. Schedule Intelligence
+                  <p className="mb-2 text-[11px] font-semibold text-[#446D59]">
+                    Schedule summary
                   </p>
 
-                  <p className="max-w-4xl text-lg leading-8 text-stone-700">
+                  <p className="max-w-4xl text-sm leading-6 text-stone-700">
                     {todayEvents.length >
                     0
                       ? `You have ${todayEvents.length} ${
@@ -4454,17 +4568,17 @@ export default function CalendarPage() {
               />
             </div>
 
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
               {/* TODAY */}
 
-              <div className="rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)] p-6 lg:col-span-7">
-                <div className="mb-6 flex items-center justify-between">
+              <div className="rounded-xl border border-[#E1EAE2] bg-white shadow-sm p-4 sm:p-5 lg:col-span-7">
+                <div className="mb-4 flex items-center justify-between">
                   <div>
-                    <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#446D59]">
+                    <p className="text-[11px] font-semibold text-[#446D59]">
                       Today
                     </p>
 
-                    <h2 className="mt-1 text-2xl font-serif text-[#183E31]">
+                    <h2 className="mt-1 text-lg font-semibold tracking-tight text-[#183E31]">
                       {format(
                         new Date(),
                         "EEEE d MMMM"
@@ -4479,7 +4593,7 @@ export default function CalendarPage() {
                         "Calendar"
                       )
                     }
-                    className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#60746A] hover:text-[#446D59]"
+                    className="text-[11px] font-semibold text-[#60746A] hover:text-[#446D59]"
                   >
                     Open Calendar
                   </button>
@@ -4526,14 +4640,14 @@ export default function CalendarPage() {
 
               {/* BOOKING CARD */}
 
-              <div className="rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)] p-6 lg:col-span-5">
+              <div className="rounded-xl border border-[#E1EAE2] bg-white shadow-sm p-6 lg:col-span-5">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#446D59]">
+                    <p className="text-[11px] font-semibold text-[#446D59]">
                       Public Booking
                     </p>
 
-                    <h2 className="mt-1 text-2xl font-serif text-[#183E31]">
+                    <h2 className="mt-1 text-lg font-semibold tracking-tight text-[#183E31]">
                       {
                         bookingPage.title
                       }
@@ -4585,7 +4699,7 @@ export default function CalendarPage() {
                         "Booking Page"
                       )
                     }
-                    className="rounded-xl bg-[#103F33] px-4 py-3 text-[11px] font-bold uppercase tracking-[0.14em] text-white"
+                    className="rounded-xl bg-[#103F33] px-4 py-3 text-[11px] font-semibold text-white"
                   >
                     Manage Booking Page
                   </button>
@@ -4597,7 +4711,7 @@ export default function CalendarPage() {
                         onClick={() =>
                           void copyBookingLink()
                         }
-                        className="flex items-center justify-center gap-2 rounded-xl border border-[#E1E8E1] px-4 py-3 text-[11px] font-bold uppercase tracking-[0.14em] text-[#52665B]"
+                        className="flex items-center justify-center gap-2 rounded-xl border border-[#E1E8E1] px-4 py-3 text-[11px] font-semibold text-[#52665B]"
                       >
                         <Copy
                           size={12}
@@ -4614,13 +4728,13 @@ export default function CalendarPage() {
 
             {/* UPCOMING */}
 
-            <div className="rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)] p-6 md:p-8">
+            <div className="rounded-xl border border-[#E1EAE2] bg-white shadow-sm p-4 sm:p-5">
               <div className="mb-6">
-                <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#446D59]">
+                <p className="text-[11px] font-semibold text-[#446D59]">
                   Coming Up
                 </p>
 
-                <h2 className="mt-1 text-2xl font-serif text-[#183E31]">
+                <h2 className="mt-1 text-lg font-semibold tracking-tight text-[#183E31]">
                   Upcoming schedule
                 </h2>
               </div>
@@ -4669,6 +4783,34 @@ export default function CalendarPage() {
             <form className="mt-4 grid gap-4 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();void submitManualBooking();}}>
               <FormField label="Customer name"><input required className="form-input" value={manualForm.name} onChange={e=>setManualForm(p=>({...p,name:e.target.value}))}/></FormField>
               <FormField label="Customer email"><input required type="email" className="form-input" value={manualForm.email} onChange={e=>setManualForm(p=>({...p,email:e.target.value}))}/></FormField>
+              <FormField label="Customer phone">
+                <input
+                  required
+                  type="tel"
+                  autoComplete="tel"
+                  maxLength={40}
+                  className="form-input"
+                  placeholder="Customer phone number"
+                  value={manualForm.phone}
+                  onChange={e=>setManualForm(p=>({...p,phone:e.target.value}))}
+                />
+              </FormField>
+
+              <div className="sm:col-span-2">
+                <FormField label="Appointment notes (optional)">
+                  <textarea
+                    rows={3}
+                    maxLength={2000}
+                    className="form-input"
+                    placeholder="Anything relevant to this appointment"
+                    value={manualForm.notes}
+                    onChange={e=>setManualForm(p=>({...p,notes:e.target.value}))}
+                  />
+                  <p className="mt-1 text-xs text-stone-500">
+                    Do not include sensitive medical or payment information.
+                  </p>
+                </FormField>
+              </div>
               <FormField label="Service"><select className="form-input" value={manualForm.serviceId} onChange={e=>setManualForm(p=>({...p,serviceId:e.target.value}))}>{!manualServices.length && <option value="">Default appointment ({bookingPage.duration_minutes} min)</option>}{manualServices.map(x=><option key={x.id} value={x.id}>{x.name} · {x.duration_minutes} min · £{(x.price_pence/100).toFixed(2)}</option>)}</select></FormField>
               <FormField label="Location"><select className="form-input" value={manualForm.meetingOption} onChange={e=>setManualForm(p=>({...p,meetingOption:e.target.value}))}><option value="in_person">In person</option><option value="online">Online</option></select></FormField>
               <FormField label="Date"><input required type="date" className="form-input" value={manualForm.date} onChange={e=>setManualForm(p=>({...p,date:e.target.value}))}/></FormField>
@@ -4703,7 +4845,7 @@ export default function CalendarPage() {
           <div className="space-y-4">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#446D59]">
+                <p className="text-[11px] font-semibold text-[#446D59]">
                   Schedule
                 </p>
 
@@ -4789,7 +4931,7 @@ export default function CalendarPage() {
             </div>
 
             {isLoading ? (
-              <div className="flex min-h-[450px] items-center justify-center rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)]">
+              <div className="flex min-h-[450px] items-center justify-center rounded-xl border border-[#E1EAE2] bg-white shadow-sm">
                 <Loader2 className="animate-spin text-[#0F3D32]" />
               </div>
             ) : calendarDisplay !== "month" ? (
@@ -4893,7 +5035,7 @@ export default function CalendarPage() {
                 </div>
               </div>
             ) : (
-              <div className="overflow-hidden rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)]">
+              <div className="overflow-hidden rounded-xl border border-[#E1EAE2] bg-white shadow-sm">
                 {/* DAYS */}
 
                 <div className="grid grid-cols-7 border-b border-stone-100 bg-stone-50">
@@ -4913,7 +5055,7 @@ export default function CalendarPage() {
                         key={
                           day
                         }
-                        className="py-4 text-center text-[11px] font-bold uppercase tracking-[0.16em] text-[#60746A]"
+                        className="py-4 text-center text-[11px] font-semibold text-[#60746A]"
                       >
                         {
                           day
@@ -5144,12 +5286,12 @@ export default function CalendarPage() {
               </div>
             ) : (
               <>
-                <div className="rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)] p-6 md:p-8">
-                  <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#446D59]">
+                <div className="rounded-xl border border-[#E1EAE2] bg-white shadow-sm p-4 sm:p-5">
+                  <p className="text-[11px] font-semibold text-[#446D59]">
                     Public Booking
                   </p>
 
-                  <h2 className="mt-1 text-3xl font-serif text-[#183E31]">
+                  <h2 className="mt-1 text-xl font-semibold tracking-tight text-[#183E31]">
                     Booking page settings
                   </h2>
 
@@ -5157,7 +5299,7 @@ export default function CalendarPage() {
                     Manage your public booking link and services.
                   </p>
 
-                  <div className="mt-8 grid grid-cols-1 gap-5 md:grid-cols-2">
+                  <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
                     <FormField label="Booking Name">
                       <input
                         value={
@@ -5326,12 +5468,12 @@ export default function CalendarPage() {
 
                 {/* LOCATION */}
 
-                <div className="rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)] p-6 md:p-8">
-                  <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#446D59]">
+                <div className="rounded-xl border border-[#E1EAE2] bg-white shadow-sm p-4 sm:p-5">
+                  <p className="text-[11px] font-semibold text-[#446D59]">
                     Meeting Location
                   </p>
 
-                  <h2 className="mt-1 text-2xl font-serif text-[#183E31]">
+                  <h2 className="mt-1 text-lg font-semibold tracking-tight text-[#183E31]">
                     Where will you meet?
                   </h2>
 
@@ -5493,8 +5635,8 @@ export default function CalendarPage() {
 
                 <details className="rounded-2xl border bg-white p-4"><summary className="cursor-pointer font-semibold text-[#103F33]">Advanced booking rules</summary>                {/* RULES */}
 
-                <div className="rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)] p-6 md:p-8">
-                  <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#446D59]">
+                <div className="rounded-xl border border-[#E1EAE2] bg-white shadow-sm p-4 sm:p-5">
+                  <p className="text-[11px] font-semibold text-[#446D59]">
                     Booking Rules
                   </p>
 
@@ -5704,7 +5846,7 @@ export default function CalendarPage() {
 </details>
                 {/* LIVE */}
 
-                <div className="rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)] p-6">
+                <div className="rounded-xl border border-[#E1EAE2] bg-white shadow-sm p-6">
                   <div className="flex items-center justify-between gap-5">
                     <div>
                       <p className="text-sm font-semibold text-stone-700">
@@ -5751,7 +5893,7 @@ export default function CalendarPage() {
 
                 {bookingPage.id && <BookingServicesEditor bookingPageId={bookingPage.id} />}
 
-                <details className="rounded-2xl border bg-white p-4"><summary className="cursor-pointer font-semibold text-[#103F33]">Payments, Stripe &amp; sharing settings</summary>                <section className="rounded-[2rem] border border-[#E1EAE2] bg-white p-6 md:p-8">
+                <details className="rounded-xl border border-[#E1E8E1] bg-white p-4"><summary className="cursor-pointer font-semibold text-[#103F33]">Payments, Stripe &amp; sharing settings</summary><div className="mt-4 space-y-3">                <section className="rounded-xl border border-[#E1EAE2] bg-white p-4 sm:p-5">
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
                       <h3 className="text-2xl font-semibold text-stone-900">Stripe Connect</h3>
@@ -5774,9 +5916,9 @@ export default function CalendarPage() {
                   <p className="mt-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Stripe connection is shared with Store. Configure payment options in your appointment menu above.</p>
                 </section>
 
-                <section className="rounded-[2rem] border border-[#E1EAE2] bg-white p-6 md:p-8">
-                  <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#446D59]">Payments &amp; deposits</p>
-                  <h3 className="mt-2 text-2xl font-serif text-[#183E31]">Set your appointment price</h3>
+                <section className="rounded-xl border border-[#E1EAE2] bg-white p-4 sm:p-5">
+                  <p className="text-[11px] font-semibold text-[#446D59]">Payments &amp; deposits</p>
+                  <h3 className="mt-2 text-lg font-semibold tracking-tight text-[#183E31]">Set your appointment price</h3>
                   <p className="mt-2 text-sm text-[#52665B]">Set prices and payment options per service in your appointment menu.</p>
                   <div className="mt-5 grid gap-4 md:grid-cols-2">
                     <label className="text-sm font-medium text-stone-700">Appointment price (£)
@@ -5811,16 +5953,16 @@ export default function CalendarPage() {
                   <p className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-xs text-amber-900">Online payments require a connected Stripe account and configured booking webhook.</p>
                 </section>
 
-                <section className="rounded-[2rem] border border-stone-200 bg-white p-6 md:p-8">
+                <section className="rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
                   <h3 className="text-2xl font-serif italic text-stone-800">Share this booking calendar</h3>
-                  <p className="mt-2 text-sm text-stone-500">Invite an existing TOTS-OS account. They must accept before they can view bookings.</p>
+                  <p className="mt-2 text-sm text-stone-500">Invite an existing ORBI account. They must accept before they can view bookings.</p>
                   <input type="email" aria-label="Recipient account email" placeholder="Account email" value={shareRecipientEmail} onChange={e => setShareRecipientEmail(e.target.value)} className="mt-4 w-full rounded-xl border p-3 text-sm" />
                   <label className="mt-3 flex gap-2 text-sm"><input type="checkbox" checked={shareEmailEnabled} onChange={e => setShareEmailEnabled(e.target.checked)} />Request email notifications (delivery requires notification worker)</label>
                   <button type="button" disabled={sharingBusy || !bookingPage.id} onClick={() => void sendShareInvite("booking_page")} className="mt-4 rounded-xl bg-stone-900 px-5 py-3 text-xs font-bold text-white disabled:opacity-50">Send invitation</button>
                 </section>
                 <SharingInvitations rows={sharingRows} busy={sharingBusy} error={sharingError} onRespond={respondShareInvite} onRefresh={() => void refreshSharing()} />
 
-</details>
+</div></details>
                 {bookingError && (
                   <div className="rounded-xl border border-red-100 bg-red-50 p-4 text-xs text-red-600">
                     {
@@ -5837,7 +5979,7 @@ export default function CalendarPage() {
                   onClick={() =>
                     void saveBookingPage()
                   }
-                  className="w-full rounded-2xl bg-[#103F33] py-5 text-[11px] font-bold uppercase tracking-[0.2em] text-white transition hover:bg-[#0F3D32] disabled:opacity-50"
+                  className="w-full rounded-2xl bg-[#103F33] py-5 text-[11px] font-semibold text-white transition hover:bg-[#0F3D32] disabled:opacity-50"
                 >
                   {isBookingSaving
                     ? "Saving..."
@@ -5850,8 +5992,8 @@ export default function CalendarPage() {
 
                 {bookingPageExists &&
                   bookingLink && (
-                    <div className="rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)] p-6">
-                      <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#446D59]">
+                    <div className="rounded-xl border border-[#E1EAE2] bg-white shadow-sm p-6">
+                      <p className="text-[11px] font-semibold text-[#446D59]">
                         Your Link
                       </p>
 
@@ -5917,14 +6059,14 @@ export default function CalendarPage() {
               ))}
             </div>
             {availabilityView === "weekly" && <>
-            <div className="rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)] p-6 md:p-8">
+            <div className="rounded-xl border border-[#E1EAE2] bg-white shadow-sm p-4 sm:p-5">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
                 <div>
-                  <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#446D59]">
+                  <p className="text-[11px] font-semibold text-[#446D59]">
                     Availability
                   </p>
 
-                  <h2 className="mt-1 text-3xl font-serif text-[#183E31]">
+                  <h2 className="mt-1 text-xl font-semibold tracking-tight text-[#183E31]">
                     When can people book you?
                   </h2>
 
@@ -5981,7 +6123,7 @@ export default function CalendarPage() {
                       key={
                         day.key
                       }
-                      className={`rounded-[1.7rem] border p-5 ${
+                      className={`rounded-xl border p-5 ${
                         enabled
                           ? "border-[#0F3D32]/40 bg-white"
                           : "border-[#E1E8E1] bg-stone-50"
@@ -6220,7 +6362,7 @@ export default function CalendarPage() {
             </div>
 
             </>}
-            {availabilityView === "dates" && <section className="rounded-[1.75rem] border border-[#DCE8DF] bg-white p-6 md:p-8 space-y-5">
+            {availabilityView === "dates" && <section className="rounded-xl border border-[#DCE8DF] bg-white p-4 sm:p-5 space-y-5">
               <h3 className="text-2xl font-serif text-[#183E31]">Individual daily hours</h3>
               <p className="text-sm text-[#52665B]">Weekly hours appear automatically. Select any date to change its hours or close it for that day only.</p>
               <div className="flex items-center justify-between gap-3">
@@ -6276,7 +6418,7 @@ export default function CalendarPage() {
               onClick={() =>
                 void saveBookingPage()
               }
-              className="w-full rounded-2xl bg-[#103F33] py-5 text-[11px] font-bold uppercase tracking-[0.18em] text-white transition hover:bg-[#0F3D32]"
+              className="w-full rounded-2xl bg-[#103F33] py-5 text-[11px] font-semibold text-white transition hover:bg-[#0F3D32]"
             >
               {isBookingSaving
                 ? "Saving..."
@@ -6347,11 +6489,11 @@ export default function CalendarPage() {
                 y:
                   12,
               }}
-              className="relative z-10 max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-6"
+              className="relative z-10 max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-xl bg-white p-4 shadow-xl sm:p-6"
             >
-              <div className="mb-7 flex items-start justify-between">
+              <div className="mb-4 flex items-start justify-between">
                 <div>
-                  <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.2em] text-[#446D59]">
+                  <p className="mb-2 text-[11px] font-semibold text-[#446D59]">
                     Schedule
                   </p>
 
@@ -6423,7 +6565,7 @@ export default function CalendarPage() {
                     }
                   >
                     <div className="flex items-center justify-between gap-4">
-                      <p className="text-[11px] font-bold uppercase tracking-[0.15em] text-[#52665B]">
+                      <p className="text-[11px] font-semibold text-[#52665B]">
                         When
                       </p>
 
@@ -6489,7 +6631,7 @@ export default function CalendarPage() {
                     selectedEvent.repeat !==
                       "none" && (
                       <div className="rounded-2xl border border-[#0F3D32]/20 bg-[#0F3D32]/5 p-5">
-                        <p className="text-[11px] font-bold uppercase tracking-[0.15em] text-[#446D59]">
+                        <p className="text-[11px] font-semibold text-[#446D59]">
                           Repeats
                         </p>
 
@@ -6517,7 +6659,7 @@ export default function CalendarPage() {
 
                   {selectedEvent?.description && (
                     <div className="rounded-2xl bg-stone-50 p-5">
-                      <p className="text-[11px] font-bold uppercase tracking-[0.15em] text-[#60746A]">
+                      <p className="text-[11px] font-semibold text-[#60746A]">
                         Notes
                       </p>
 
@@ -6554,58 +6696,132 @@ export default function CalendarPage() {
                     </a>
                   )}
 
-                  {getBookingCustomer(
-                    selectedEvent
-                  ) ? (
-                    <div className="space-y-2">
-                      <div className="rounded-2xl border border-[#0F3D32]/30 bg-[#0F3D32]/10 p-4">
-                        <p className="text-[11px] font-bold uppercase tracking-[0.15em] text-[#446D59]">
-                          Customer booking
+                  {(selectedEvent?.booking_id ||
+                    selectedEvent?.source === "public_booking" ||
+                    selectedEvent?.sharedReadOnly) ? (
+                    <div className="space-y-3">
+
+                      {selectedEvent?.sharedReadOnly ? (
+                        <div className="rounded-xl border border-stone-200 bg-stone-50 p-4 text-sm text-stone-500">
+                          Shared calendar item. Private appointment details
+                          and booking controls are restricted to the owner.
+                        </div>
+                      ) : appointmentLoading ? (
+                        <div className="flex items-center gap-2 rounded-xl border border-stone-200 p-4 text-sm text-stone-500">
+                          <Loader2 size={16} className="animate-spin" />
+                          Loading appointment...
+                        </div>
+                      ) : appointmentError ? (
+                        <div className="rounded-xl bg-amber-50 p-4 text-sm text-amber-800">
+                          {appointmentError}
+                        </div>
+                      ) : appointment &&
+                          appointment.booking_id === selectedEvent?.booking_id ? (
+                        <>
+                          <div className="rounded-2xl border border-stone-200 bg-white p-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="text-xs font-semibold text-[#0F3D32]">
+                                Customer appointment
+                              </p>
+                              <span className="rounded-full bg-[#0F3D32]/10 px-3 py-1 text-xs font-semibold capitalize text-[#0F3D32]">
+                                {appointment.status.replace(/_/g, " ")}
+                              </span>
+                            </div>
+
+                            <h3 className="mt-3 text-lg font-semibold text-stone-800">
+                              {appointment.customer_name}
+                            </h3>
+
+                            <p className="mt-1 break-all text-sm text-stone-500">
+                              {appointment.customer_email}
+                            </p>
+
+                            <p className="mt-1 text-sm text-stone-500">
+                              {appointment.customer_phone || "No phone number recorded"}
+                            </p>
+
+                            <div className="mt-4 space-y-3 border-t border-stone-100 pt-4">
+                              <BookingDetail
+                                label="Service"
+                                value={appointment.service_name}
+                              />
+                              <BookingDetail
+                                label="Duration"
+                                value={`${Math.round(
+                                  (Date.parse(appointment.end_time) -
+                                   Date.parse(appointment.start_time)) / 60000
+                                )} minutes`}
+                              />
+                              <BookingDetail
+                                label="Buffer before"
+                                value={`${appointment.buffer_before_minutes} minutes`}
+                              />
+                              <BookingDetail
+                                label="Buffer after"
+                                value={`${appointment.buffer_after_minutes} minutes`}
+                              />
+                              <BookingDetail
+                                label="Online payment"
+                                value={
+                                  appointment.payment_status === "paid_online" &&
+                                  appointment.amount_paid_pence !== null
+                                    ? new Intl.NumberFormat("en-GB", {
+                                        style: "currency",
+                                        currency: "GBP",
+                                      }).format(appointment.amount_paid_pence / 100)
+                                    : appointment.payment_status === "imported"
+                                      ? "Imported — check original payment records"
+                                      : appointment.payment_status === "no_verified_online_payment"
+                                        ? "No verified online payment"
+                                        : appointment.payment_status.replace(/_/g, " ")
+                                }
+                              />
+                            </div>
+                          </div>
+
+                          <div className="rounded-xl border border-stone-200 bg-white p-4">
+                            <p className="text-xs font-semibold text-stone-600">
+                              Appointment notes
+                            </p>
+                            <p className="mt-2 whitespace-pre-wrap break-words text-sm text-stone-700">
+                              {appointment.appointment_notes || "No appointment notes provided."}
+                            </p>
+                          </div>
+
+                          {appointment.customer_id && (
+                            <a
+                              href={`/crm/${appointment.customer_id}`}
+                              className="flex items-center justify-between rounded-xl bg-[#0F3D32] px-4 py-3 text-sm font-semibold text-white"
+                            >
+                              View customer profile
+                              <ArrowUpRight size={16} />
+                            </a>
+                          )}
+
+                          {appointment.status === "confirmed" && (
+                            <button
+                              type="button"
+                              onClick={() => void cancelBooking()}
+                              disabled={isCancellingBooking}
+                              className="w-full rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-600 disabled:opacity-50"
+                            >
+                              {isCancellingBooking
+                                ? "Cancelling..."
+                                : "Cancel appointment"}
+                            </button>
+                          )}
+
+                          <p className="text-xs leading-5 text-stone-500">
+                            Cancelling releases the appointment slot.
+                            Refunds must be reviewed and processed manually
+                            by the business.
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-sm text-stone-500">
+                          Linked appointment details are unavailable.
                         </p>
-
-                        <p className="mt-2 text-sm font-semibold text-stone-700">
-                          {getBookingCustomer(
-                            selectedEvent
-                          )?.name}
-                        </p>
-
-                        <p className="mt-1 text-xs text-[#52665B]">
-                          {getBookingCustomer(
-                            selectedEvent
-                          )?.email}
-                        </p>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={
-                            startEditEntry
-                          }
-                          className="rounded-xl bg-[#103F33] py-4 text-[11px] font-bold uppercase tracking-[0.14em] text-white"
-                        >
-                          Edit
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void cancelBooking()
-                          }
-                          disabled={
-                            isCancellingBooking
-                          }
-                          className="rounded-xl bg-red-50 py-4 text-[11px] font-bold uppercase tracking-[0.14em] text-red-500 disabled:opacity-50"
-                        >
-                          {isCancellingBooking
-                            ? "Cancelling..."
-                            : "Cancel meeting"}
-                        </button>
-                      </div>
-
-                      <p className="text-center text-[10px] leading-4 text-[#60746A]">
-                        Cancelling removes the meeting from your calendar, frees the time slot and emails the customer.
-                      </p>
+                      )}
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 gap-2">
@@ -6614,7 +6830,7 @@ export default function CalendarPage() {
                         onClick={
                           startEditEntry
                         }
-                        className="rounded-xl bg-[#103F33] py-4 text-[11px] font-bold uppercase tracking-[0.14em] text-white"
+                        className="rounded-xl bg-[#103F33] py-4 text-[11px] font-semibold text-white"
                       >
                         {selectedEvent?.isRecurringOccurrence
                           ? "Edit Series"
@@ -6629,7 +6845,7 @@ export default function CalendarPage() {
                         disabled={
                           isDeleting
                         }
-                        className="rounded-xl bg-red-50 py-4 text-[11px] font-bold uppercase tracking-[0.14em] text-red-500"
+                        className="rounded-xl bg-red-50 py-4 text-[11px] font-semibold text-red-500"
                       >
                         {isDeleting
                           ? "Deleting..."
@@ -7214,7 +7430,7 @@ export default function CalendarPage() {
                     disabled={
                       isSubmitting
                     }
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#103F33] py-5 text-[11px] font-bold uppercase tracking-[0.18em] text-white transition hover:bg-[#0F3D32] disabled:opacity-50"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#103F33] py-5 text-[11px] font-semibold text-white transition hover:bg-[#0F3D32] disabled:opacity-50"
                   >
                     {isSubmitting ? (
                       <Loader2
@@ -7250,51 +7466,37 @@ export default function CalendarPage() {
       ====================================================== */}
 
       <style jsx global>{`
-        @import url("https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@1&display=swap");
-
-        .font-serif {
-          font-family:
-            "Instrument Serif",
-            serif;
-        }
-
-        .form-input {
+        .orbi-calendar-workspace .form-input {
           width: 100%;
-          border: 1px solid #f0efec;
-          background: #faf9f6;
-          border-radius: 0.75rem;
-          padding: 0.9rem 1rem;
-          font-size: 0.8rem;
+          min-width: 0;
+          min-height: 44px;
+          border: 1px solid #DCE4DD;
+          background: #fff;
+          border-radius: 8px;
+          padding: 10px 12px;
+          font-size: 14px;
+          color: #20332D;
+          transition: border-color .15s, box-shadow .15s;
+        }
+        .orbi-calendar-workspace .form-input.pl-10 { padding-left: 40px; }
+        .orbi-calendar-workspace .form-input.pl-7 { padding-left: 28px; }
+        .orbi-calendar-workspace .form-input:focus {
           outline: none;
-          transition: 0.2s ease;
-          color: #44403c;
+          border-color: #446D59;
+          box-shadow: 0 0 0 3px rgba(68,109,89,.15);
         }
-
-        .form-input:focus {
-          border-color: #0F3D32;
-          background: white;
-          box-shadow:
-            0 0 0 3px
-            rgba(
-              169,
-              184,
-              151,
-              0.12
-            );
+        .orbi-calendar-workspace button:focus-visible,
+        .orbi-calendar-workspace summary:focus-visible,
+        .orbi-calendar-workspace a:focus-visible {
+          outline: 2px solid #446D59;
+          outline-offset: 3px;
         }
-
-        select.form-input {
-          cursor: pointer;
-          appearance: auto;
-        }
-
-        .no-scrollbar::-webkit-scrollbar {
-          display: none;
-        }
-
-        .no-scrollbar {
-          -ms-overflow-style: none;
-          scrollbar-width: none;
+        .orbi-calendar-workspace .no-scrollbar { scrollbar-width: none; }
+        .orbi-calendar-workspace .no-scrollbar::-webkit-scrollbar { display: none; }
+        .orbi-calendar-workspace select.form-input { cursor: pointer; }
+        .orbi-calendar-workspace button:disabled { cursor: not-allowed; }
+        @media (max-width: 640px) {
+          .orbi-calendar-workspace .form-input { font-size: 16px; }
         }
       `}</style>
     </div>
@@ -7314,7 +7516,7 @@ function FormField({
 }) {
   return (
     <div>
-      <label className="mb-2 block text-[11px] font-bold uppercase tracking-[0.15em] text-[#60746A]">
+      <label className="mb-2 block text-[11px] font-semibold text-[#60746A]">
         {label}
       </label>
 
@@ -7340,17 +7542,17 @@ function StatCard({
   label: string;
 }) {
   return (
-    <div className="rounded-[1.7rem] border border-[#E1E8E1] bg-white p-5">
+    <div className="rounded-xl border border-[#E1E8E1] bg-white p-4">
       <Icon
         size={18}
-        className="mb-6 text-stone-300"
+        className="mb-3 text-[#446D59]"
       />
 
       <p className="text-2xl font-semibold tracking-tight text-[#183E31]">
         {value}
       </p>
 
-      <p className="mt-1 text-[11px] font-bold uppercase tracking-[0.16em] text-[#60746A]">
+      <p className="mt-1 text-[11px] font-semibold text-[#60746A]">
         {label}
       </p>
     </div>
@@ -7369,7 +7571,7 @@ function BookingDetail({
   value: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 border-b border-stone-100 pb-4 last:border-0 last:pb-0">
+    <div className="flex items-center justify-between gap-4 border-b border-stone-100 pb-3 last:border-0 last:pb-0">
       <span className="text-xs text-[#60746A]">
         {label}
       </span>
@@ -7407,7 +7609,7 @@ function ScheduleRow({
       onClick={
         onClick
       }
-      className="flex w-full items-center justify-between gap-4 rounded-2xl border border-transparent p-4 text-left transition hover:-translate-y-[1px] hover:shadow-sm"
+      className="flex w-full items-center justify-between gap-3 rounded-lg border border-transparent p-3 text-left transition hover:border-[#E1E8E1]"
       style={
         isNormalEvent
           ? {

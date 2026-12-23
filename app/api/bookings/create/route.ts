@@ -1,3 +1,4 @@
+import { scheduleBookingNotifications } from "@/lib/bookings/schedule-notifications";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { Resend } from "resend";
@@ -7,10 +8,39 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   try {
     const payload = await request.json();
-    const { bookingPageId, customerName, customerEmail, startTime, meetingOption, serviceId } = payload ?? {};
+    const { bookingPageId, customerName, customerEmail, startTime, meetingOption, serviceId, customerPhone, appointmentNotes } = payload ?? {};
+
+    if (
+      typeof customerPhone !== "string" ||
+      customerPhone.trim().length > 40 ||
+      !/^[+0-9().\s-]+$/.test(customerPhone.trim()) ||
+      customerPhone.replace(/\D/g, "").length < 7 ||
+      customerPhone.replace(/\D/g, "").length > 15 ||
+      (appointmentNotes != null &&
+        (typeof appointmentNotes !== "string" ||
+         appointmentNotes.trim().length > 2000))
+    ) {
+      return NextResponse.json(
+        { error: "Invalid phone number or appointment notes" },
+        { status: 400 }
+      );
+    }
+
+    const phone = typeof customerPhone === "string"
+      ? customerPhone.trim() || null
+      : null;
+
+    const notes = typeof appointmentNotes === "string"
+      ? appointmentNotes.trim() || null
+      : null;
+
     if (
       typeof bookingPageId !== "string" || !/^[0-9a-f-]{36}$/i.test(bookingPageId) ||
-      typeof customerName !== "string" || typeof customerEmail !== "string" ||
+      (typeof customerName !== "string" ||
+       !customerName.trim() ||
+       customerName.trim().length > 150) || (typeof customerEmail !== "string" ||
+       customerEmail.trim().length > 254 ||
+       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim())) ||
       typeof startTime !== "string" || Number.isNaN(Date.parse(startTime)) ||
       !["online", "in_person"].includes(meetingOption)
     ) return NextResponse.json({ error: "Invalid booking details" }, { status: 400 });
@@ -42,17 +72,19 @@ export async function POST(request: Request) {
     if (chosen && !["none", "in_person", "choice"].includes(chosen.payment_rule)) {
       return NextResponse.json({ error: "This service requires online payment. Checkout integration is not enabled for services yet." }, { status: 409 });
     }
-    const rpcName = chosen ? "create_public_service_booking" : "create_linked_public_booking";
+    const rpcName = chosen ? "create_public_service_booking_v2" : "create_linked_public_booking_v2";
     const { data, error } = await admin.rpc(rpcName, {
       p_booking_page_id: bookingPageId,
       ...(chosen ? { p_booking_service_id: chosen.id } : {}),
-      p_customer_name: customerName,
-      p_customer_email: customerEmail,
+      p_customer_name: customerName.trim(),
+      p_customer_email: customerEmail.trim().toLowerCase(),
+      p_customer_phone: phone,
+      p_appointment_notes: notes,
       p_start_time: startTime,
       p_meeting_option: meetingOption,
     });
     if (error) {
-      console.error("Public booking transaction failed:", error);
+      console.error("Public booking transaction failed:", error.code);
       return NextResponse.json({ error: error.code === "23P01" ? "That slot has just been booked" : "Could not complete booking" },
         { status: error.code === "23P01" ? 409 : 400 });
     }
@@ -82,6 +114,8 @@ export async function POST(request: Request) {
         }
       }
     } catch (notifyError) { console.error("Shared booking notification failed", notifyError); }
+
+    scheduleBookingNotifications(row.booking_id);
 
     return NextResponse.json({ eventId: row.event_id, bookingId: row.booking_id });
   } catch (error) {

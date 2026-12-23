@@ -68,7 +68,23 @@ type ClientTab =
   | "tasks"
   | "email"
   | "info"
-  | "timeline";
+  | "timeline"
+  | "appointments";
+
+type CustomerAppointment = {
+  booking_id: string;
+  event_id: string | null;
+  service_name: string;
+  start_time: string;
+  end_time: string;
+  status: string;
+  customer_phone: string | null;
+  appointment_notes: string | null;
+  cancelled_at: string | null;
+  cancellation_source: string | null;
+  amount_paid_pence: number | null;
+  payment_status: string;
+};
 
 type CustomerRecord = {
   id: string;
@@ -890,6 +906,10 @@ function formatSafeDate(
 // ============================================================
 
 export default function AccountProfilePage() {
+  const [appointments, setAppointments] = useState<CustomerAppointment[]>([]);
+  const [appointmentsLoading, setAppointmentsLoading] = useState(false);
+  const [appointmentsError, setAppointmentsError] = useState("");
+
   const params =
     useParams();
 
@@ -968,6 +988,43 @@ export default function AccountProfilePage() {
     useState<ClientTab>(
       "overview"
     );
+
+  useEffect(() => {
+    if (activeTab !== "appointments" || !customerId) return;
+
+    let cancelled = false;
+
+    setAppointments([]);
+    setAppointmentsLoading(true);
+    setAppointmentsError("");
+
+    const loadAppointments = async () => {
+      try {
+        const { data, error } = await supabase.rpc(
+          "orbi_get_customer_appointments",
+          { p_customer_id: customerId }
+        );
+
+        if (error) throw error;
+
+        if (!cancelled) {
+          setAppointments((data ?? []) as CustomerAppointment[]);
+        }
+      } catch {
+        if (!cancelled) {
+          setAppointmentsError("Unable to load appointment history.");
+        }
+      } finally {
+        if (!cancelled) setAppointmentsLoading(false);
+      }
+    };
+
+    void loadAppointments();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [customerId, organisationId, activeTab]);
 
   const [
     pageError,
@@ -4981,6 +5038,7 @@ export default function AccountProfilePage() {
     ClientTab[] =
     [
       "overview",
+      "appointments",
       "projects",
       "money",
       "tasks",
@@ -5275,6 +5333,166 @@ export default function AccountProfilePage() {
         {/* ====================================================
             OVERVIEW
         ==================================================== */}
+
+        {activeTab === "appointments" && (
+          <section className="mt-6 space-y-5">
+            <div>
+              <h2 className="text-2xl font-semibold text-[#0F3D32]">
+                Appointments
+              </h2>
+              <p className="mt-1 text-sm text-stone-500">
+                View upcoming, previous and cancelled appointments for this customer.
+              </p>
+            </div>
+
+            {appointmentsLoading && (
+              <div className="rounded-2xl border bg-white p-6 text-sm text-stone-500">
+                Loading appointments...
+              </div>
+            )}
+
+            {appointmentsError && (
+              <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                {appointmentsError}
+              </div>
+            )}
+
+            {!appointmentsLoading && !appointmentsError && (
+              <>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {[
+                    ["Total", appointments.length],
+                    ["Upcoming", appointments.filter(a =>
+                      a.status === "confirmed" &&
+                      Date.parse(a.start_time) > Date.now()
+                    ).length],
+                    ["Past", appointments.filter(a =>
+                      a.status === "confirmed" &&
+                      Date.parse(a.end_time) <= Date.now()
+                    ).length],
+                    ["Cancelled", appointments.filter(a =>
+                      a.status === "cancelled"
+                    ).length],
+                  ].map(([label, count]) => (
+                    <div key={label} className="rounded-2xl border border-stone-200 bg-white p-4">
+                      <p className="text-xs text-stone-500">{label}</p>
+                      <p className="mt-1 text-2xl font-semibold text-[#0F3D32]">
+                        {count}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {appointments.length === 0 ? (
+                  <div className="rounded-2xl border border-stone-200 bg-white p-8 text-center">
+                    <p className="font-semibold text-[#0F3D32]">
+                      No appointments found
+                    </p>
+                    <p className="mt-2 text-sm text-stone-500">
+                      Linked appointments will appear here automatically.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {appointments.map(appointment => {
+                      const cancelled = appointment.status === "cancelled";
+                      const past = Date.parse(appointment.end_time) <= Date.now();
+
+                      const statusLabel = cancelled
+                        ? "Cancelled"
+                        : appointment.status !== "confirmed"
+                          ? appointment.status.replace(/_/g, " ")
+                          : past
+                            ? "Past appointment"
+                            : Date.parse(appointment.start_time) > Date.now()
+                              ? "Upcoming"
+                              : "In progress";
+
+                      const paymentLabel =
+                        appointment.payment_status === "paid_online" &&
+                        appointment.amount_paid_pence !== null
+                          ? new Intl.NumberFormat("en-GB", {
+                              style: "currency",
+                              currency: "GBP"
+                            }).format(appointment.amount_paid_pence / 100) + " collected online"
+                          : appointment.payment_status === "imported"
+                            ? "Imported — check original payment records"
+                            : appointment.payment_status === "no_verified_online_payment"
+                              ? "No verified online payment"
+                              : appointment.payment_status.replace(/_/g, " ");
+
+                      return (
+                        <article key={appointment.booking_id}
+                          className="rounded-2xl border border-stone-200 bg-white p-5">
+
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              <h3 className="font-semibold text-[#0F3D32]">
+                                {appointment.service_name}
+                              </h3>
+
+                              <p className="mt-1 text-sm text-stone-500">
+                                {new Date(appointment.start_time).toLocaleString("en-GB", {
+                                  dateStyle: "medium",
+                                  timeStyle: "short"
+                                })}
+                                {" · "}
+                                {Math.round(
+                                  (Date.parse(appointment.end_time) -
+                                  Date.parse(appointment.start_time)) / 60000
+                                )} minutes
+                              </p>
+                            </div>
+
+                            <span className={`rounded-full px-3 py-1 text-xs font-semibold capitalize ${
+                              cancelled
+                                ? "bg-red-50 text-red-700"
+                                : past
+                                  ? "bg-stone-100 text-stone-600"
+                                  : "bg-emerald-50 text-emerald-800"
+                            }`}>
+                              {statusLabel}
+                            </span>
+                          </div>
+
+                          <div className="mt-4 border-t border-stone-100 pt-3 text-sm text-stone-600">
+                            <p><strong>Payment:</strong> {paymentLabel}</p>
+
+                            {appointment.customer_phone && (
+                              <p className="mt-2">
+                                <strong>Phone:</strong> {appointment.customer_phone}
+                              </p>
+                            )}
+
+                            {appointment.appointment_notes && (
+                              <div className="mt-3 rounded-xl bg-stone-50 p-3">
+                                <p className="text-xs font-semibold text-stone-500">
+                                  Appointment notes
+                                </p>
+                                <p className="mt-1 whitespace-pre-wrap break-words">
+                                  {appointment.appointment_notes}
+                                </p>
+                              </div>
+                            )}
+
+                            {cancelled && appointment.cancelled_at && (
+                              <p className="mt-3 text-xs text-red-700">
+                                Cancelled {new Date(appointment.cancelled_at).toLocaleString("en-GB")}
+                                {appointment.cancellation_source
+                                  ? ` by ${appointment.cancellation_source}`
+                                  : ""}
+                              </p>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        )}
 
         {activeTab ===
           "overview" && (

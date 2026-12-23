@@ -1,3 +1,4 @@
+import { scheduleBookingNotifications } from "@/lib/bookings/schedule-notifications";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import Stripe from "stripe";
@@ -54,7 +55,12 @@ export async function POST(request: Request) {
       // Paid after expiry or conflicting slot. Do not confirm; investigate/refund.
       console.error("ORBI booking payment needs refund/manual review", { reservationId, sessionId: verified.id, connectedAccount });
     }
-    // IMPORTANT: confirmation emails are NOT implemented in this part.
+    if (
+      result?.booking_id &&
+      ["confirmed", "already_confirmed"].includes(result.outcome)
+    ) {
+      scheduleBookingNotifications(result.booking_id);
+    }
     return NextResponse.json({ received: true, outcome: result?.outcome });
   } catch (error) {
     console.error("ORBI booking webhook processing failed", { eventId: event.id, error });

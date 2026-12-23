@@ -187,6 +187,8 @@ export default function BookingClient({
   // Each service controls its own charge and duration. The server recalculates all amounts.
   const serviceCheckoutNotReady = services.length > 0 && !selectedService;
   const [payOnline, setPayOnline] = useState(false);
+  const [phone, setPhone] = useState("");
+  const [notes, setNotes] = useState("");
   const requiresPayment = selectedService
     ? (selectedService.payment_rule === "choice" ? payOnline : !["none", "in_person"].includes(selectedService.payment_rule)) && selectedService.price_pence > 0
     : bookingPage.payment_requirement === "full" || bookingPage.payment_requirement === "deposit";
@@ -463,7 +465,8 @@ export default function BookingClient({
       !selectedDate ||
       !selectedTime ||
       !name.trim() ||
-      !email.trim()
+      !email.trim() ||
+      !phone.trim()
     ) {
       setMessage(
         "Please complete all required fields."
@@ -481,6 +484,22 @@ export default function BookingClient({
         "Please enter a valid email address."
       );
 
+      return;
+    }
+
+
+    if (
+      phone.length > 40 ||
+      !/^[+0-9().\s-]+$/.test(phone) ||
+      phone.replace(/\D/g, "").length < 7 ||
+      phone.replace(/\D/g, "").length > 15
+    ) {
+      setMessage("Please enter a valid phone number.");
+      return;
+    }
+
+    if (notes.length > 2000) {
+      setMessage("Appointment notes must be 2,000 characters or fewer.");
       return;
     }
 
@@ -513,32 +532,16 @@ export default function BookingClient({
         throw new Error("Invalid appointment time.");
       }
 
-      const end = new Date(
-        start.getTime() + serviceDuration * 60000
-      );
-
-      // The booking and checkout endpoints perform the
-      // authoritative conflict checks inside the database.
-
-      const location =
-        meetingOption ===
-        "online"
-          ? `${getMeetingProviderLabel(
-              bookingPage.video_provider
-            )}: ${
-              bookingPage.video_link ||
-              "Link will be provided"
-            }`
-          : bookingPage.location_value ||
-            "In person";
-
       // Paid appointments must use verified Stripe Checkout, never the free-booking endpoint.
       if (requiresPayment) {
         if (!paymentsTestEnabled) throw new Error("Online booking payments are not available yet. Please contact the business.");
         const checkoutResponse = await fetch("/api/bookings/checkout", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ bookingPageId: bookingPage.id, customerName: name.trim(),
-            customerEmail: email.trim().toLowerCase(), startTime: start.toISOString(), meetingOption, serviceId: selectedService?.id ?? null, slug: window.location.pathname.split("/").filter(Boolean).pop() }),
+            customerEmail: email.trim().toLowerCase(),
+          customerPhone: phone.trim(),
+          appointmentNotes: notes.trim(),
+ startTime: start.toISOString(), meetingOption, serviceId: selectedService?.id ?? null, slug: window.location.pathname.split("/").filter(Boolean).pop() }),
         });
         const checkout = await checkoutResponse.json().catch(() => null);
         if (!checkoutResponse.ok || typeof checkout?.checkoutUrl !== "string" ||
@@ -561,6 +564,9 @@ export default function BookingClient({
           bookingPageId: bookingPage.id,
           customerName: name.trim(),
           customerEmail: email.trim().toLowerCase(),
+          customerPhone: phone.trim(),
+          appointmentNotes: notes.trim(),
+
           startTime: start.toISOString(),
           meetingOption,
           serviceId: selectedService?.id ?? null,
@@ -573,123 +579,7 @@ export default function BookingClient({
         throw new Error(bookingResult?.error || "Unable to create booking");
       }
 
-      const insertedEvent = { id: bookingResult.eventId };
-
-      // ==============================================
-      // SEND CUSTOMER + OWNER EMAILS
-      // ==============================================
-
-      const emailResponse =
-        await fetch(
-          "/api/bookings/confirmation",
-          {
-            method:
-              "POST",
-
-            headers: {
-              "Content-Type":
-                "application/json",
-            },
-
-            body:
-              JSON.stringify({
-                bookingPageId:
-                  bookingPage.id,
-
-                eventId:
-                  insertedEvent.id,
-
-                customerName:
-                  name.trim(),
-
-                customerEmail:
-                  email
-                    .trim()
-                    .toLowerCase(),
-
-                bookingTitle:
-                  bookingPage.title,
-
-                date:
-                  selectedDate,
-
-                time:
-                  selectedTime,
-
-                duration:
-                  serviceDuration,
-
-                location,
-
-                meetingOption,
-
-                meetingLink:
-                  meetingOption ===
-                  "online"
-                    ? bookingPage.video_link ||
-                      null
-                    : null,
-
-                ownerUserId:
-                  bookingPage.user_id,
-
-                ownerName:
-                  owner.full_name,
-
-                ownerEmail:
-                  owner.email,
-
-                startTime:
-                  start.toISOString(),
-
-                endTime:
-                  end.toISOString(),
-
-                timezone:
-                  bookingPage.timezone,
-              }),
-          }
-        );
-
-      const emailResult =
-        await emailResponse
-          .json()
-          .catch(
-            () => null
-          );
-
-      if (
-        !emailResponse.ok
-      ) {
-        console.error(
-          "BOOKING EMAIL ERROR:",
-          JSON.stringify(
-            emailResult,
-            null,
-            2
-          )
-        );
-
-        /*
-         * The booking already exists at this point.
-         * We should NOT tell the customer their booking
-         * failed merely because an email notification failed.
-         */
-
-        setSuccess(
-          true
-        );
-
-        setMessage(
-          "Your booking was created, but there was a problem sending one of the confirmation emails."
-        );
-
-        return;
-      }
-
-      setSuccess(
-        true
-      );
+      setSuccess(true);
     } catch (error) {
       console.error(
         "CREATE BOOKING ERROR:",
@@ -1173,7 +1063,11 @@ export default function BookingClient({
 
           <input
             className="w-full rounded-xl border border-stone-200 bg-white p-4 text-sm outline-none transition focus:border-stone-900"
-            placeholder="Your name"
+            placeholder="Full name *"
+            aria-label="Full name"
+            autoComplete="name"
+            maxLength={150}
+            required
             value={
               name
             }
@@ -1190,7 +1084,11 @@ export default function BookingClient({
           <input
             type="email"
             className="w-full rounded-xl border border-stone-200 bg-white p-4 text-sm outline-none transition focus:border-stone-900"
-            placeholder="Email address"
+            placeholder="Email address *"
+            aria-label="Email address"
+            autoComplete="email"
+            maxLength={254}
+            required
             value={
               email
             }
@@ -1203,6 +1101,50 @@ export default function BookingClient({
               )
             }
           />
+
+
+          <input
+            type="tel"
+            autoComplete="tel"
+            aria-label="Phone number"
+            placeholder="Phone number *"
+            required
+            maxLength={40}
+            value={phone}
+            onChange={(event) => setPhone(event.target.value)}
+            className="w-full rounded-xl border border-stone-200 bg-white p-4 text-sm outline-none transition focus:border-stone-900"
+          />
+
+          <div>
+            <label
+              htmlFor="appointment-notes"
+              className="mb-2 block text-sm font-medium text-stone-700"
+            >
+              Appointment notes (optional)
+            </label>
+
+            <textarea
+              id="appointment-notes"
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+              maxLength={2000}
+              rows={4}
+              placeholder="Anything the business should know before your appointment?"
+              className="w-full resize-y rounded-xl border border-stone-200 bg-white p-4 text-sm outline-none transition focus:border-stone-900"
+            />
+
+            <p className="mt-1 text-xs text-stone-500">
+              Please avoid including sensitive medical or payment information.
+            </p>
+
+            <p className="mt-1 text-right text-xs text-stone-400">
+              {notes.length}/2000
+            </p>
+          </div>
+
+          <p className="text-xs text-stone-500">
+            * Required fields
+          </p>
 
           {message && (
             <p className="rounded-xl bg-red-50 p-3 text-sm text-red-600">

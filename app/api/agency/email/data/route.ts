@@ -32,7 +32,18 @@ export async function POST(req: NextRequest) {
     if (Number(req.headers.get("content-length") || 0) > 2_000_000) return fail(413, "Request too large");
     const body = await req.json();
     const { organisationId: org, table, operation = "select", columns = "*" } = body;
-    if (!Object.hasOwn(projections, table) || (operation === "select" && !projections[table].includes(columns)) || (operation !== "select" && !["*", "id"].includes(columns))) return fail(400, "Unsupported email query");
+    const allowedMutationColumns =
+      table === "campaign_list_emails" && operation === "insert"
+        ? ["*", "id", "id,email,first_name"]
+        : ["*", "id"];
+
+    if (
+      !Object.hasOwn(projections, table) ||
+      (operation === "select" && !projections[table].includes(columns)) ||
+      (operation !== "select" && !allowedMutationColumns.includes(columns))
+    ) {
+      return fail(400, "Unsupported email query");
+    }
     if (!["select", "insert", "update", "upsert", "delete"].includes(operation)) return fail(400, "Unsupported operation");
     const filters: Filter[] = body.filters ?? [];
     if (!Array.isArray(filters) || filters.length > 10) return fail(400, "Invalid filters");

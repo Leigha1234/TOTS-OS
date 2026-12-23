@@ -996,7 +996,7 @@ export default function CalendarPage() {
     setActiveTab,
   ] =
     useState<MainTab>(
-      "Overview"
+      "Calendar"
     );
 
   const [
@@ -4249,34 +4249,49 @@ export default function CalendarPage() {
           HEADER
       ====================================================== */}
 
-      <header className="relative overflow-hidden bg-[#103F33] text-[#FAF7EF]">
-        <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-40 h-[440px] w-[440px] rounded-full border border-white/10" />
-        <div aria-hidden="true" className="pointer-events-none absolute -right-2 -top-24 h-[320px] w-[320px] rounded-full border border-white/10" />
-        <div aria-hidden="true" className="pointer-events-none absolute right-16 top-4 h-[160px] w-[160px] rounded-full border border-white/10" />
-        <div className="relative mx-auto max-w-[1500px] px-5 pb-10 pt-9 sm:px-8 lg:px-10 lg:pb-12 lg:pt-12">
-          <div className="mb-7 flex flex-wrap items-center gap-2 text-[11px] font-semibold tracking-[0.12em] text-[#C5D9CE]">
-            <span>ORBI.</span><ChevronRight size={13} aria-hidden="true" /><span className="text-white">Calendar & bookings</span>
+      <header className="border-b border-[#E1E8E1] bg-white">
+        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-4 px-4 py-5 sm:px-6 lg:px-8">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-[#103F33]">
+              Calendar
+            </h1>
+            <p className="mt-1 text-sm text-[#60746A]">
+              {format(new Date(), "EEEE, d MMMM yyyy")} · {todayEvents.length} scheduled today
+            </p>
           </div>
-          <div className="flex flex-col gap-7 lg:flex-row lg:items-end lg:justify-between">
-            <div className="max-w-3xl">
-              <p className="mb-3 text-[11px] font-bold uppercase tracking-[0.26em] text-[#C2D6C9]">Your business, in sync</p>
-              <h1 className="font-serif text-3xl leading-tight tracking-tight text-[#FFF9F0] sm:text-4xl">Calendar &amp; bookings</h1>
-              <p className="mt-5 max-w-xl text-sm leading-7 text-[#E0E9E1] sm:text-base">One place for appointments, events, availability and customer bookings — so nothing gets missed.</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <button type="button" onClick={() => void syncCalendar()} disabled={isLoading} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60">
-                <RefreshCw size={16} aria-hidden="true" className={isLoading ? "animate-spin" : ""} />Refresh
-              </button>
-              <button type="button" onClick={() => void openManualBooking(new Date())} className="rounded-xl bg-[#FFF9F0] px-5 py-3 text-sm font-bold text-[#103F33]">+ New appointment</button>
-              <button type="button" onClick={() => { setActiveTab("Calendar"); openCreateEvent(new Date()); }} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#FFF9F0] px-6 py-3 text-sm font-bold text-[#103F33] shadow-lg shadow-black/10 transition hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
-                <Plus size={17} aria-hidden="true" />New event
-              </button>
-            </div>
-          </div>
-          <div className="mt-9 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-white/20 pt-5 text-xs text-[#D8E5D9]">
-            <span className="inline-flex items-center gap-2"><CalendarDays size={15} aria-hidden="true" />{format(new Date(), "EEEE, d MMMM yyyy")}</span>
-            <span className="inline-flex items-center gap-2"><Clock size={15} aria-hidden="true" />{todayEvents.length} scheduled today</span>
-            <span className="inline-flex items-center gap-2"><Sparkles size={15} aria-hidden="true" />{upcomingEvents.length} upcoming</span>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void syncCalendar()}
+              disabled={isLoading}
+              aria-label="Refresh calendar"
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#E1E8E1] text-[#103F33]"
+            >
+              <RefreshCw size={16} className={isLoading ? "animate-spin" : ""} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("Calendar");
+                openCreateEvent(new Date());
+              }}
+              className="flex min-h-11 items-center gap-2 rounded-xl border border-[#E1E8E1] px-4 text-sm font-semibold text-[#103F33]"
+            >
+              <Plus size={16} /> Event
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("Calendar");
+                void openManualBooking(new Date());
+              }}
+              className="flex min-h-11 items-center gap-2 rounded-xl bg-[#103F33] px-4 text-sm font-semibold text-white"
+            >
+              <Plus size={16} /> Appointment
+            </button>
           </div>
         </div>
       </header>
@@ -4342,7 +4357,7 @@ export default function CalendarPage() {
 
         {activeTab ===
           "Overview" && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             {/* SUMMARY */}
 
             <div className="rounded-[1.75rem] border border-[#E1EAE2] bg-white shadow-[0_8px_36px_rgba(16,63,51,0.045)] p-6 md:p-8">
@@ -4685,7 +4700,7 @@ export default function CalendarPage() {
 
         {activeTab ===
           "Calendar" && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#446D59]">
@@ -4819,7 +4834,7 @@ export default function CalendarPage() {
                         </div>
 
                         <div className={`space-y-2 p-3 ${
-                          calendarDisplay === "week" ? "min-h-[350px]" : ""
+                          calendarDisplay === "week" ? "lg:min-h-[480px]" : ""
                         }`}>
                           {dayEvents.length === 0 ? (
                             <p className="py-6 text-center text-xs text-stone-400">
@@ -5122,7 +5137,7 @@ export default function CalendarPage() {
 
         {activeTab ===
           "Booking Page" && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             {isBookingLoading ? (
               <div className="flex min-h-[400px] items-center justify-center">
                 <Loader2 className="animate-spin text-[#0F3D32]" />
@@ -5893,7 +5908,7 @@ export default function CalendarPage() {
 
         {activeTab ===
           "Availability" && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2">
               {([ ["weekly", "Weekly hours", "Set your recurring hours."], ["dates", "Monthly calendar", "Edit or block individual dates without changing weekly hours."] ] as const).map(([key, title, description]) => (
                 <button key={key} type="button" onClick={() => selectAvailabilityMode(key)} aria-pressed={availabilityView === key} className={`rounded-2xl border p-5 text-left ${availabilityView === key ? "border-[#103F33] bg-[#E5F0EC]" : "border-[#E1E8E1] bg-white"}`}>

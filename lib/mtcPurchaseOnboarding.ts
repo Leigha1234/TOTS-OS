@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { Resend } from "resend";
-import { welcomePackEmail } from "@/lib/mtcWelcomePackEmail";
+import "server-only";
 
 const MTC_ORGANISATION_ID = "2c96d537-2be4-4917-8982-e7491300f15f";
 const supabase = createClient(
@@ -13,6 +13,41 @@ type Order = { id: string; organisation_id: string; order_number: string; paymen
 type Item = { product_id: string | null; product_name: string; sku: string | null };
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
+
+
+export async function requestMtcWelcomePack(email: string): Promise<void> {
+  const appUrl = process.env.MTC_APP_URL;
+  const secret = process.env.TOTS_MTC_INTEGRATION_SECRET;
+
+  if (!appUrl || !secret) {
+    throw new Error("Missing MTC welcome pack integration configuration");
+  }
+
+  const url = new URL("/api/integrations/welcome-pack", appUrl);
+
+  if (
+    url.protocol !== "https:" ||
+    !["app.morayperformanceandwellbeing.com", "moray-training-app.vercel.app"].includes(url.hostname)
+  ) {
+    throw new Error("Invalid MTC integration URL");
+  }
+
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${secret}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ email }),
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (!response.ok) {
+    throw new Error(`MTC welcome pack integration returned ${response.status}`);
+  }
+}
 
 /** Transactional onboarding, once per paid MTC order. Never blocks Stripe fulfilment. */
 export async function sendMtcPurchaseOnboardingSafely(orderId: string): Promise<void> {
@@ -35,20 +70,64 @@ export async function sendMtcPurchaseOnboardingSafely(orderId: string): Promise<
       ? await supabase.from("store_products").select("id,external_system,external_plan_code").in("id", productIds)
       : { data: [], error: null };
     if (productsError) throw productsError;
-    const integratedIds = new Set((products || []).filter(p => p.external_system === "mtc").map(p => p.id));
+    // Only verified training products and integrated memberships.
+    const integratedIds = new Set(
+      (products || [])
+        .filter(p => p.external_system === "mtc" && p.external_plan_code)
+        .map(p => p.id)
+    );
+
+    const trainingProductIds = new Set([
+      "12bf7bde-b8a8-4c21-bddd-66569ca5b203", // Beginner CrossFit
+      "b130b411-5cd6-421b-9a8d-6a61ed122e03", // Beginner HYROX
+      "7dcea4e2-c6bf-4424-a163-e10645486c41", // Beginner Strong
+      "fa999c66-76b2-47db-b258-4a0d6832572f", // Mum-FIT
+      "2773f5ed-4171-429d-9e9a-9833b55b2fb0", // Walk-in
+      "75c4b1ca-1113-49e8-979d-57896a930f69", // January Reset
+    ]);
+
     const isJanuaryReset = lines.some(line =>
       line.product_id === "75c4b1ca-1113-49e8-979d-57896a930f69"
     );
 
     const eligible = lines.filter(line =>
-      line.product_id === "75c4b1ca-1113-49e8-979d-57896a930f69" ||
-      (line.product_id && integratedIds.has(line.product_id)) ||
-      /\b(hyrox|crossfit|mum.fit|strong|programme|course|class pack|session pack|walk.in|open gym|membership|credits?)\b/i.test(line.product_name)
+      line.product_id &&
+      (
+        integratedIds.has(line.product_id) ||
+        trainingProductIds.has(line.product_id)
+      )
     );
+
     if (!eligible.length) return;
 
     const email = paidOrder.customer_email?.trim().toLowerCase();
     if (!email) { console.warn("[MTC ONBOARDING] Missing customer email", orderId); return; }
+    // Request the centrally deduplicated MTC welcome pack.
+    // A welcome pack failure must not prevent purchase confirmation.
+    try {
+      const { error: queueError } = await supabase
+        .from("mtc_welcome_pack_requests")
+        .upsert(
+          {
+            order_id: orderId,
+            email,
+            status: "pending",
+          },
+          {
+            onConflict: "order_id",
+            ignoreDuplicates: true,
+          }
+        );
+
+      if (queueError) throw queueError;
+    } catch (error) {
+      console.error(
+        "[MTC ONBOARDING] Welcome pack request failed:",
+        orderId,
+        error
+      );
+    }
+
     const appUrl = process.env.MTC_APP_URL;
     if (!appUrl || !/^https:\/\//i.test(appUrl)) throw new Error("MTC_APP_URL must be an HTTPS link to the MTC app");
     const from = process.env.MTC_RESEND_FROM_EMAIL || process.env.RESEND_FROM_EMAIL;
@@ -65,27 +144,19 @@ export async function sendMtcPurchaseOnboardingSafely(orderId: string): Promise<
       const isCourse = names.some(value => /\bcourse\b/i.test(value));
       const isMembership = names.some(value => /\bmembership\b|\bunlimited\b|\b3pw\b/i.test(value));
       const intro = isCourse ? "Your course purchase is confirmed!" : isMembership ? "Your membership purchase is confirmed!" : "Your MTC purchase is confirmed!";
-      const pack = welcomePackEmail();
-
-      const purchaseIntro = `
-        <div style="padding:22px;background:#191919;border:1px solid #c9a84c;border-radius:10px;margin-bottom:24px;color:#fff">
-          <h2 style="color:#c9a84c">YOUR PURCHASE IS CONFIRMED</h2>
+      const standardHtml = `
+        <div style="background:#111;color:#fff;padding:32px;font-family:Arial;border-radius:12px">
+          <p style="color:#c9a84c;font-weight:bold">MORAY TRAINING CLUB</p>
+          <h1>${escapeHtml(intro)}</h1>
           <p>Hi ${escapeHtml(name)},</p>
-          <p>${escapeHtml(intro)}</p>
           <p><strong>Your purchase:</strong> ${escapeHtml(description)}</p>
-          <p>Use the same email address you used at checkout when creating your MTC account.</p>
-          <p>If you purchased for someone else, follow the family and account setup instructions.</p>
+          <p>Use the same email address you used at checkout when signing into or creating your MTC account.</p>
           <p>Booking access depends on your membership or course.</p>
+          <p><a href="${escapeHtml(appUrl)}" style="display:inline-block;background:#c9a84c;color:#111;padding:16px 24px;border-radius:8px;font-weight:bold;text-decoration:none">OPEN THE MTC APP</a></p>
+          <p>Need help? Contact moraytrainingclub@gmail.com.</p>
+          <p>See you soon!<br>The MTC Team</p>
         </div>
       `;
-
-      const marker = '<div style="padding:28px;">';
-
-      if (!pack.html.includes(marker)) {
-        throw new Error("Welcome pack insertion point missing");
-      }
-
-      const standardHtml = pack.html.replace(marker, marker + purchaseIntro);
 
       const resetLink = "https://app.morayperformanceandwellbeing.com/january-reset/onboarding";
 
@@ -108,7 +179,7 @@ export async function sendMtcPurchaseOnboardingSafely(orderId: string): Promise<
       const { data, error } = await resend.emails.send({
         from, to: email, subject: isJanuaryReset
           ? "You're in! Complete your January Reset onboarding"
-          : "Your MTC purchase is confirmed | Your Welcome Pack",
+          : "Your MTC purchase is confirmed",
         html,
         text: isJanuaryReset
           ? `Hi ${name}, your January Reset payment is confirmed. Complete your onboarding at ${resetLink} using your checkout email.`

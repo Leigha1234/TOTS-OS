@@ -554,8 +554,21 @@ export async function POST(req: Request) {
     const baseUrl = getBaseUrl(req);
     const isMtcMembershipCheckout = isSubscriptionCheckout && subscriptionLines.length === 1 && subscriptionLines.every(line => isMtcMembershipProduct(line.product));
     const mtcMembershipUrl = "https://app.morayperformanceandwellbeing.com/membership";
-    const successUrl = isMtcMembershipCheckout ? `${mtcMembershipUrl}?purchase=success&session_id={CHECKOUT_SESSION_ID}` : `${baseUrl}/shop/${encodeURIComponent(storeSlug)}/success?session_id={CHECKOUT_SESSION_ID}`;
-    const cancelUrl = isMtcMembershipCheckout ? `${mtcMembershipUrl}?purchase=cancelled` : `${baseUrl}/shop/${encodeURIComponent(storeSlug)}?checkout=cancelled`;
+    const isJanuaryResetCheckout =
+      organisationId === "2c96d537-2be4-4917-8982-e7491300f15f" &&
+      !isSubscriptionCheckout &&
+      validatedLines.length === 1 &&
+      validatedLines[0].product.id === "75c4b1ca-1113-49e8-979d-57896a930f69" &&
+      validatedLines[0].quantity === 1;
+
+    const resetUrl = "https://app.morayperformanceandwellbeing.com/january-reset";
+
+    const successUrl = isJanuaryResetCheckout
+      ? `${resetUrl}/onboarding?session_id={CHECKOUT_SESSION_ID}`
+      : isMtcMembershipCheckout ? `${mtcMembershipUrl}?purchase=success&session_id={CHECKOUT_SESSION_ID}` : `${baseUrl}/shop/${encodeURIComponent(storeSlug)}/success?session_id={CHECKOUT_SESSION_ID}`;
+    const cancelUrl = isJanuaryResetCheckout
+      ? `${resetUrl}/your-plan?cancelled=1`
+      : isMtcMembershipCheckout ? `${mtcMembershipUrl}?purchase=cancelled` : `${baseUrl}/shop/${encodeURIComponent(storeSlug)}?checkout=cancelled`;
     const subscriptionProductIds = subscriptionLines.map(line => line.product.id).join(",");
     const subscriptionPlanCodes = subscriptionLines.map(line => cleanString(line.product.external_plan_code)).filter(Boolean).join(",");
     const normalisedAppliedDiscountCode = cleanString(appliedDiscount?.code).toUpperCase();

@@ -946,6 +946,33 @@ export default function StoreSuccessPage() {
           )}
         </section>
 
+        
+        {slug === "moray-training-club" &&
+          paymentSuccessful &&
+          processingComplete &&
+          orderItems.some(
+            item => item.sku?.trim().toUpperCase() === "MTC-JANUARY-RESET"
+          ) && (
+          <section className="mt-5 rounded-3xl bg-black p-8 text-white">
+            <p className="text-xs font-black uppercase tracking-widest text-[#c9a84c]">
+              Moray Training Club
+            </p>
+            <h2 className="mt-3 text-3xl font-black">
+              Your January Reset starts here.
+            </h2>
+            <p className="mt-4 text-sm leading-6 text-white/70">
+              Complete your personal questionnaire so our coaching team
+              can prepare for your six-week programme.
+            </p>
+            <a
+              href="https://moray-training-app.vercel.app/january-reset/onboarding"
+              className="mt-6 block rounded-xl bg-[#c9a84c] p-4 text-center font-black text-black"
+            >
+              Complete my questionnaire
+            </a>
+          </section>
+        )}
+
         {/* ====================================================
             WHAT HAPPENS NEXT
         ==================================================== */}

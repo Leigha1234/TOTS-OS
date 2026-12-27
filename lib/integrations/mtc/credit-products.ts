@@ -3,11 +3,13 @@ export const MTC_CREDIT_ORGANISATION_ID = "2c96d537-2be4-4917-8982-e7491300f15f"
 
 const CREDITS_PER_UNIT: Readonly<Record<string, number>> = {
   "MTC-WALK-IN": 1,
+  "MTC-JANUARY-RESET": 18,
   "MTC-HYROX-BEGINNER-4WK": 8,
   "MTC-CROSSFIT-BEGINNER-4WK": 8,
   "MTC-MUMFIT-BEGINNER-4WK": 8,
 };
 const VERIFIED_PRODUCT_SKUS: Readonly<Record<string, string>> = {
+  "75c4b1ca-1113-49e8-979d-57896a930f69": "MTC-JANUARY-RESET",
   "12bf7bde-b8a8-4c21-bddd-66569ca5b203": "MTC-CROSSFIT-BEGINNER-4WK",
   "b130b411-5cd6-421b-9a8d-6a61ed122e03": "MTC-HYROX-BEGINNER-4WK",
 };
@@ -18,7 +20,11 @@ export function resolveMtcCreditSku(input: {
   sku: string | null;
 }): string | null {
   if (input.organisationId !== MTC_CREDIT_ORGANISATION_ID) return null;
-  const supplied = input.sku?.trim().toUpperCase() || "";
+  const rawSku = input.sku?.trim().toUpperCase() || "";
+  const supplied =
+    rawSku === "MTC-JANUARY-RESET-2027"
+      ? "MTC-JANUARY-RESET"
+      : rawSku;
   const known = input.productId && Object.prototype.hasOwnProperty.call(VERIFIED_PRODUCT_SKUS, input.productId)
     ? VERIFIED_PRODUCT_SKUS[input.productId] : undefined;
   if (known && supplied && supplied !== known) {

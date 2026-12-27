@@ -4945,6 +4945,12 @@ export default function ShopFrontPage() {
       >
         <div className="mx-auto max-w-[1360px]">
 
+          {isMTC && mtcView === "memberships" && visibleProducts.filter(isMtcJanuaryReset).map((product) => (
+            <div key={product.id} className="mb-9" id={`january-reset-${product.id}`}>
+              <MembershipCard product={product} primary={primary} onChoose={() => addToCart(product)} />
+            </div>
+          ))}
+
           {isMTC && mtcView !== "gifts" && (
             <a href={mtcGiftsStoreUrl} className="mb-9 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-[#171717] px-6 py-6 text-white no-underline shadow-sm transition hover:border-amber-400 sm:flex-row sm:items-center sm:justify-between">
               <div>
@@ -7564,6 +7570,25 @@ function RootedFundraiserSection({
 // MTC MEMBERSHIP SECTIONS
 // ============================================================
 
+function isMtcJanuaryReset(product: Product) {
+  return /january[\s_-]*reset|jan[\s_-]*reset/i.test(`${product.name || ""} ${product.slug || ""} ${product.sku || ""}`);
+}
+
+function isMtcCourse(product: Product) {
+  const value = `${product.name || ""} ${product.slug || ""} ${product.category || ""} ${product.sku || ""}`;
+  return isMtcJanuaryReset(product) || /\bcourses?\b|\bprogrammes?\b|\bbeginner\b|mum[\s_-]*fit|\b\d+[\s-]*weeks?\b/i.test(value);
+}
+
+function mtcCourseTitle(product: Product) {
+  const name = String(product.name || "Course");
+  if (isMtcJanuaryReset(product)) return name;
+  // Use evergreen titles for recurring courses, rather than advertising an old intake.
+  if (/mum[\s_-]*fit/i.test(name)) return "Mum Fit";
+  if (/hyrox/i.test(name)) return /beginner/i.test(name) ? "Beginner HYROX Course" : "HYROX Course";
+  if (/crossfit/i.test(name)) return /beginner/i.test(name) ? "Beginner CrossFit Course" : "CrossFit Course";
+  return name.replace(/\s*[-–—|,(]?\s*(?:starting\s+|starts\s+|from\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:January|February|March|April|May|June|July|August|September|October|November|December)(?:\s+\d{1,2}(?:st|nd|rd|th)?)?(?:\s+\d{4})?\s*\)?$/i, "").trim() || name;
+}
+
 function MembershipShopSections({
   products,
   primary,
@@ -7575,6 +7600,8 @@ function MembershipShopSections({
 }) {
   const classify = (product: Product) => {
     const value = `${product.name || ""} ${product.sku || ""} ${(product as any).external_plan_code || ""}`.toLowerCase();
+    if (isMtcJanuaryReset(product)) return "reset";
+    if (isMtcCourse(product)) return "course";
     if (/junior/.test(value)) return "junior";
     if (/kid|child/.test(value)) return "kids";
     if (/student/.test(value)) return "student";
@@ -7585,6 +7612,12 @@ function MembershipShopSections({
   };
 
   const sections = [
+    {
+      key: "course",
+      eyebrow: "Coached training",
+      title: "Courses",
+      description: "Build confidence and develop your skills with coached training. Contact the club to confirm the next intake.",
+    },
     {
       key: "adult",
       eyebrow: "For you",
@@ -7682,7 +7715,10 @@ function MembershipCard({
   const category = String((product as any)?.category || "").toLowerCase();
   const sku = String(product?.sku || "").toLowerCase();
 
+  const januaryReset = isMtcJanuaryReset(product);
+  const course = isMtcCourse(product);
   const oneOff =
+    course ||
     purchaseType === "one_off" ||
     productType !== "membership" &&
       (/walk[ -]?in|drop[ -]?in|day pass|single session|one[ -]?off/.test(`${name} ${sku} ${category}`.toLowerCase()));
@@ -7697,7 +7733,9 @@ function MembershipCard({
   const monthlyLimit = Number(product.monthly_limit);
   const standardPrice = Number(product.compare_at_price || 0);
 
-  const frequency = junior && monthlyLimit > 0
+  const frequency = januaryReset ? "6 weeks, 3 coached sessions a week"
+    : course ? (name.match(/\d+\s*[- ]?week(?:s)?/i)?.[0] || "Coached course")
+    : junior && monthlyLimit > 0
     ? `${monthlyLimit} classes per calendar month`
     : openGymOnly
     ? "13 Open Gym sessions per month"
@@ -7721,7 +7759,7 @@ function MembershipCard({
         ? "Couples"
         : "Adult";
 
-  const title = oneOff
+  const title = course ? mtcCourseTitle(product) : oneOff
     ? name
     : name.replace(/^(Adult|Couples|Kids|Junior)\s*[–—-]\s*/i, "");
 
@@ -7748,7 +7786,7 @@ function MembershipCard({
           className="text-[9px] font-black uppercase tracking-[.22em]"
           style={{ color: primary }}
         >
-          {oneOff ? "One-off session" : `${audience} membership`}
+          {januaryReset ? "January Reset · 6-week programme" : course ? "Coached course" : oneOff ? "One-off session" : `${audience} membership`}
         </p>
 
         <h3 className="mt-5 text-4xl font-black uppercase leading-[.95] tracking-[-.04em] sm:text-5xl">
@@ -7759,7 +7797,7 @@ function MembershipCard({
           className="mt-4 text-sm leading-6"
           style={{ color: "var(--store-muted)" }}
         >
-          {product?.description ||
+          {januaryReset ? "Kick-start your training with six weeks of coached sessions at Moray Training Club." : course ? "Build confidence and improve your skills with coached training. Contact the club to confirm the next intake." : product?.description ||
             (oneOff
               ? "Book a single session at Moray Training Club with no monthly membership required."
               : `${frequency} at ${audience === "Adult" ? "the club" : "Moray Training Club"}.`)}
@@ -7862,14 +7900,14 @@ function MembershipCard({
             className="mt-2 text-[10px] font-bold uppercase tracking-[.14em]"
             style={{ color: "var(--store-muted)" }}
           >
-            One-time payment
+            {januaryReset ? "One-time payment for all 6 weeks" : course ? "Full course payment" : "One-time payment"}
           </p>
         )}
 
         <button
           type="button"
           onClick={onChoose}
-          aria-label={`${oneOff ? "Book" : "Choose"} ${name} for ${formatCurrency(price)}${oneOff ? "" : " per month"}`}
+          aria-label={`${januaryReset ? "Claim my place on" : course ? "Book" : oneOff ? "Book" : "Choose"} ${title} for ${formatCurrency(price)}${oneOff ? "" : " per month"}`}
           data-store-primary="true"
           className="store-primary-action mt-6 flex w-full items-center justify-between px-5 py-4 text-[10px] font-black uppercase tracking-[.16em] transition hover:-translate-y-0.5"
           style={{
@@ -7878,7 +7916,7 @@ function MembershipCard({
             borderRadius: "var(--store-radius)",
           }}
         >
-          {oneOff ? "Book one-off session" : "Choose membership"}
+          {januaryReset ? "Claim my place" : course ? "Book course" : oneOff ? "Book one-off session" : "Choose membership"}
           <ArrowRight size={16} aria-hidden="true" />
         </button>
       </div>

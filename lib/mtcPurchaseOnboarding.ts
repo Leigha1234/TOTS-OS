@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { Resend } from "resend";
+import { welcomePackEmail } from "@/lib/mtcWelcomePackEmail";
 
 const MTC_ORGANISATION_ID = "2c96d537-2be4-4917-8982-e7491300f15f";
 const supabase = createClient(
@@ -42,7 +43,7 @@ export async function sendMtcPurchaseOnboardingSafely(orderId: string): Promise<
     const eligible = lines.filter(line =>
       line.product_id === "75c4b1ca-1113-49e8-979d-57896a930f69" ||
       (line.product_id && integratedIds.has(line.product_id)) ||
-      /\b(hyrox|crossfit|mum.fit|course|class pack|session pack|walk.in|open gym|membership|credits?)\b/i.test(line.product_name)
+      /\b(hyrox|crossfit|mum.fit|strong|programme|course|class pack|session pack|walk.in|open gym|membership|credits?)\b/i.test(line.product_name)
     );
     if (!eligible.length) return;
 
@@ -64,7 +65,28 @@ export async function sendMtcPurchaseOnboardingSafely(orderId: string): Promise<
       const isCourse = names.some(value => /\bcourse\b/i.test(value));
       const isMembership = names.some(value => /\bmembership\b|\bunlimited\b|\b3pw\b/i.test(value));
       const intro = isCourse ? "Your course purchase is confirmed!" : isMembership ? "Your membership purchase is confirmed!" : "Your MTC purchase is confirmed!";
-      const standardHtml = `<!doctype html><html><body style="margin:0;background:#f4f4f4;font-family:Arial,Helvetica,sans-serif;color:#151515"><div style="max-width:580px;margin:28px auto;background:#fff"><div style="background:#111;padding:30px;text-align:center"><strong style="color:#f5d323;font-size:28px;letter-spacing:2px">MORAY TRAINING CLUB</strong></div><div style="padding:34px"><h1 style="font-size:27px;margin:0 0 18px">You're in. Now get booking!</h1><p>Hi ${escapeHtml(name)},</p><p>${escapeHtml(intro)} Thanks for choosing Moray Training Club.</p><p><strong>Your purchase:</strong> ${escapeHtml(description)}</p><p>Your next step is to open the MTC app and book your sessions. Use the same email address you used at checkout to sign in or create your account.</p><p>If you've purchased for a child or someone else, please follow the app's account and family setup instructions. Access and credits are subject to the relevant membership or course setup.</p><div style="text-align:center;margin:30px 0"><a href="${escapeHtml(appUrl)}" style="display:inline-block;background:#f5d323;color:#111;text-decoration:none;padding:16px 28px;font-weight:bold;border-radius:4px">OPEN THE MTC APP →</a></div><p>Need help getting started? Speak to the team at the club.</p><p>See you soon!<br><strong>The MTC Team</strong></p></div><div style="background:#111;color:#eee;text-align:center;padding:18px;font-size:12px">Moray Training Club · So much more than a gym</div></div></body></html>`;
+      const pack = welcomePackEmail();
+
+      const purchaseIntro = `
+        <div style="padding:22px;background:#191919;border:1px solid #c9a84c;border-radius:10px;margin-bottom:24px;color:#fff">
+          <h2 style="color:#c9a84c">YOUR PURCHASE IS CONFIRMED</h2>
+          <p>Hi ${escapeHtml(name)},</p>
+          <p>${escapeHtml(intro)}</p>
+          <p><strong>Your purchase:</strong> ${escapeHtml(description)}</p>
+          <p>Use the same email address you used at checkout when creating your MTC account.</p>
+          <p>If you purchased for someone else, follow the family and account setup instructions.</p>
+          <p>Booking access depends on your membership or course.</p>
+        </div>
+      `;
+
+      const marker = '<div style="padding:28px;">';
+
+      if (!pack.html.includes(marker)) {
+        throw new Error("Welcome pack insertion point missing");
+      }
+
+      const standardHtml = pack.html.replace(marker, marker + purchaseIntro);
+
       const resetLink = "https://app.morayperformanceandwellbeing.com/january-reset/onboarding";
 
       const html = isJanuaryReset
@@ -86,7 +108,7 @@ export async function sendMtcPurchaseOnboardingSafely(orderId: string): Promise<
       const { data, error } = await resend.emails.send({
         from, to: email, subject: isJanuaryReset
           ? "You're in! Complete your January Reset onboarding"
-          : "Your MTC purchase is confirmed — let's get booking!",
+          : "Your MTC purchase is confirmed | Your Welcome Pack",
         html,
         text: isJanuaryReset
           ? `Hi ${name}, your January Reset payment is confirmed. Complete your onboarding at ${resetLink} using your checkout email.`

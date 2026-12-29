@@ -43,6 +43,7 @@ export default async function BookingPage({
       buffer_after_minutes,
       min_notice_hours,
       max_days_ahead,
+      booking_disclaimer,
       timezone,
       availability,
       is_active,
@@ -145,6 +146,16 @@ export default async function BookingPage({
               <summary className="cursor-pointer font-medium">Payment and cancellation policy</summary>
               <p className="mt-3 whitespace-pre-wrap leading-relaxed">{bookingPage.payment_policy}</p>
             </details>}
+            {bookingPage.booking_disclaimer && (
+              <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-4">
+                <h2 className="mb-2 text-sm font-semibold text-[#0F3D32]">
+                  Important booking information
+                </h2>
+                <p className="whitespace-pre-wrap text-sm leading-relaxed text-stone-700">
+                  {bookingPage.booking_disclaimer}
+                </p>
+              </div>
+            )}
             <BookingClient bookingPage={bookingPage} services={services || []} servicesLoadFailed={Boolean(servicesError)} owner={ownerData} />
           </div>
         </div>

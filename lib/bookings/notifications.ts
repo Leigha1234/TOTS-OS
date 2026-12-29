@@ -206,7 +206,7 @@ export async function processBookingNotifications(
 
       const { data: page, error: pageError } = await db
         .from("booking_pages")
-        .select("title,timezone")
+        .select("title,timezone,allow_customer_cancellation")
         .eq("id", booking.booking_page_id)
         .eq("user_id", booking.user_id)
         .single();
@@ -411,11 +411,17 @@ export async function processBookingNotifications(
           <p>Your appointment with ${escapeHtml(ownerName)} is confirmed.</p>
           ${appointmentDetails}
           <p><strong>Online payment:</strong> ${escapeHtml(paymentLabel)}</p>
-          <p>Need to cancel your appointment?</p>
-          <a href="${escapeHtml(cancelUrl)}"
-             style="display:inline-block;background:#0F3D32;color:white;padding:12px 20px;border-radius:10px;text-decoration:none">
-            Cancel appointment
-          </a>
+          ${page.allow_customer_cancellation ? `
+            <p>Need to cancel your appointment?</p>
+            <a href="${escapeHtml(cancelUrl)}"
+               style="display:inline-block;background:#0F3D32;color:white;padding:12px 20px;border-radius:10px;text-decoration:none">
+              Cancel appointment
+            </a>
+          ` : `
+            <p><strong>Need to cancel or rearrange?</strong></p>
+            <p>Please contact the business directly.
+            Online cancellations are not available for this appointment.</p>
+          `}
           <p style="font-size:12px;color:#78716c">
             Cancellation and refund policies are managed by the business.
           </p>

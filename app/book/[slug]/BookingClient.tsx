@@ -1,6 +1,12 @@
 "use client";
 
 import {
+  normalizeEmail,
+  isValidBookingEmail,
+  suggestBookingEmail,
+} from "@/lib/bookings/email-validation";
+
+import {
   useEffect,
   useMemo,
   useState,
@@ -103,13 +109,7 @@ function getMeetingProviderLabel(
   }
 }
 
-function isValidEmail(
-  value: string
-) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
-    value.trim()
-  );
-}
+
 
 // ==================================================
 // COMPONENT
@@ -140,6 +140,21 @@ export default function BookingClient({
     email,
     setEmail,
   ] = useState("");
+
+  const [confirmedEmail, setConfirmedEmail] = useState("");
+  const [emailTouched, setEmailTouched] = useState(false);
+
+  const emailSuggestion = suggestBookingEmail(email);
+  const emailWarning = Boolean(
+    emailSuggestion &&
+    confirmedEmail !== normalizeEmail(email)
+  );
+
+  const emailInvalid = Boolean(
+    emailTouched &&
+    email.trim() &&
+    !isValidBookingEmail(email)
+  );
 
   const [
     meetingOption,
@@ -506,11 +521,12 @@ export default function BookingClient({
       return;
     }
 
-    if (
-      !isValidEmail(
-        email
-      )
-    ) {
+    if (emailWarning) {
+      setMessage("Please confirm or correct your email address.");
+      return;
+    }
+
+    if (!isValidBookingEmail(email)) {
       setMessage(
         "Please enter a valid email address."
       );
@@ -572,7 +588,8 @@ export default function BookingClient({
         const checkoutResponse = await fetch("/api/bookings/checkout", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ bookingPageId: bookingPage.id, customerName: name.trim(),
-            customerEmail: email.trim().toLowerCase(),
+            customerEmail: normalizeEmail(email),
+          emailTypoConfirmed: confirmedEmail === normalizeEmail(email),
           customerPhone: phone.trim(),
           appointmentNotes: notes.trim(),
  startTime: start.toISOString(), meetingOption, serviceId: selectedService?.id ?? null, slug: window.location.pathname.split("/").filter(Boolean).pop() }),
@@ -597,7 +614,8 @@ export default function BookingClient({
         body: JSON.stringify({
           bookingPageId: bookingPage.id,
           customerName: name.trim(),
-          customerEmail: email.trim().toLowerCase(),
+          customerEmail: normalizeEmail(email),
+          emailTypoConfirmed: confirmedEmail === normalizeEmail(email),
           customerPhone: phone.trim(),
           appointmentNotes: notes.trim(),
 
@@ -707,8 +725,8 @@ export default function BookingClient({
         </div>
 
         <p className="mt-6 text-xs text-stone-500">
-          A confirmation email
-          has been sent to{" "}
+          Your confirmation email
+          will be sent to{" "}
           <strong>
             {email}
           </strong>
@@ -1160,15 +1178,73 @@ export default function BookingClient({
             value={
               email
             }
-            onChange={(
-              event
-            ) =>
-              setEmail(
-                event.target
-                  .value
-              )
-            }
+            aria-invalid={emailInvalid}
+            aria-describedby="booking-email-feedback"
+            onBlur={() => setEmailTouched(true)}
+            onChange={(event) => {
+              setEmail(event.target.value);
+              setConfirmedEmail("");
+            }}
           />
+
+          <div id="booking-email-feedback" aria-live="polite">
+            {emailWarning && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+                <p className="font-semibold">
+                  Did you mean this email address?
+                </p>
+
+                <p className="mt-2 break-all font-medium">
+                  {emailSuggestion}
+                </p>
+
+                <p className="mt-2 text-xs leading-relaxed">
+                  Please double-check your email so we can send
+                  your booking confirmation.
+                </p>
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail(emailSuggestion || "");
+                      setConfirmedEmail("");
+                      setMessage("");
+                    }}
+                    className="rounded-lg bg-[#0F3D32] px-3 py-2 text-xs font-semibold text-white"
+                  >
+                    Use suggested email
+                  </button>
+
+                  {isValidBookingEmail(email) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmedEmail(normalizeEmail(email));
+                        setMessage("");
+                      }}
+                      className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-semibold"
+                    >
+                      Keep my email
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {emailInvalid && !emailWarning && (
+              <p className="text-xs text-red-600">
+                Please enter a valid email address.
+              </p>
+            )}
+
+            {!emailWarning && confirmedEmail &&
+              confirmedEmail === normalizeEmail(email) && (
+                <p className="text-xs text-emerald-700">
+                  Email address confirmed.
+                </p>
+              )}
+          </div>
 
 
           <label htmlFor="booking-phone" className="block text-sm font-medium">Phone number *</label>
@@ -1248,7 +1324,8 @@ export default function BookingClient({
               !selectedDate ||
               !selectedTime ||
               !name.trim() ||
-              !email.trim() ||
+              !isValidBookingEmail(email) ||
+              emailWarning ||
               !phone.trim()
             }
             className="w-full rounded-xl bg-[#0F3D32] p-4 text-sm font-semibold text-white transition hover:bg-[#195747] disabled:cursor-not-allowed disabled:opacity-40"

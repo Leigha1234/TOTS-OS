@@ -1,3 +1,7 @@
+import {
+  isValidBookingEmail,
+  suggestBookingEmail,
+} from "@/lib/bookings/email-validation";
 import { scheduleBookingNotifications } from "@/lib/bookings/schedule-notifications";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
@@ -26,6 +30,25 @@ export async function POST(request: Request) {
       );
     }
 
+    if (!isValidBookingEmail(customerEmail)) {
+      return NextResponse.json(
+        { error: "Please enter a valid email address." },
+        { status: 400 }
+      );
+    }
+
+    const emailSuggestion = suggestBookingEmail(customerEmail);
+
+    if (emailSuggestion && payload?.emailTypoConfirmed !== true) {
+      return NextResponse.json(
+        {
+          error: "Please confirm or correct your email address.",
+          suggestedEmail: emailSuggestion,
+        },
+        { status: 400 }
+      );
+    }
+
     const phone = typeof customerPhone === "string"
       ? customerPhone.trim() || null
       : null;
@@ -38,9 +61,7 @@ export async function POST(request: Request) {
       typeof bookingPageId !== "string" || !/^[0-9a-f-]{36}$/i.test(bookingPageId) ||
       (typeof customerName !== "string" ||
        !customerName.trim() ||
-       customerName.trim().length > 150) || (typeof customerEmail !== "string" ||
-       customerEmail.trim().length > 254 ||
-       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim())) ||
+       customerName.trim().length > 150) || !isValidBookingEmail(customerEmail) ||
       typeof startTime !== "string" || Number.isNaN(Date.parse(startTime)) ||
       !["online", "in_person"].includes(meetingOption)
     ) return NextResponse.json({ error: "Invalid booking details" }, { status: 400 });

@@ -168,10 +168,12 @@ export default function BookingClient({
     setSuccess,
   ] = useState(false);
 
-  const [
-    weekOffset,
-    setWeekOffset,
-  ] = useState(0);
+  const [monthOffset, setMonthOffset] = useState(0);
+  const [monthDates, setMonthDates] = useState<Record<string, boolean>>({});
+  const [monthLoading, setMonthLoading] = useState(false);
+  const [monthError, setMonthError] = useState("");
+  const [loadedMonthKey, setLoadedMonthKey] = useState("");
+  const [monthRetry, setMonthRetry] = useState(0);
 
   const [availableSlots, setAvailableSlots] = useState<
     { slot_time: string; start_time: string }[]
@@ -328,117 +330,146 @@ export default function BookingClient({
   // AVAILABLE DATES
   // ==================================================
 
-  const dates =
-    useMemo(() => {
-      const result:
-        string[] = [];
+  const todayKey = new Intl.DateTimeFormat("en-CA", {
+    timeZone: bookingPage.timezone || "Europe/London",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
 
-      const now =
-        new Date();
+  const today = new Date(`${todayKey}T12:00:00Z`);
 
-      const start =
-        new Date();
+  const currentMonth = new Date(Date.UTC(
+    today.getUTCFullYear(),
+    today.getUTCMonth() + monthOffset,
+    1
+  ));
 
-      start.setHours(
-        12,
-        0,
-        0,
-        0
-      );
+  const monthKey = currentMonth.toISOString().slice(0, 7);
 
-      start.setDate(
-        start.getDate() +
-          weekOffset * 7
-      );
+  const maxDate = new Date(today);
+  maxDate.setUTCDate(
+    maxDate.getUTCDate() + bookingPage.max_days_ahead
+  );
 
-      for (
-        let i = 0;
-        i < 7;
-        i += 1
-      ) {
-        const date =
-          new Date(start);
+  const maxMonthOffset =
+    (maxDate.getUTCFullYear() - today.getUTCFullYear()) * 12 +
+    maxDate.getUTCMonth() - today.getUTCMonth();
 
-        date.setDate(
-          start.getDate() +
-            i
+  const monthLabel = currentMonth.toLocaleDateString("en-GB", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+  const monthRequestKey = JSON.stringify([
+    bookingPage.id,
+    selectedServiceId,
+    monthKey,
+    monthRetry,
+  ]);
+
+  const monthReady =
+    loadedMonthKey === monthRequestKey;
+
+  useEffect(() => {
+    setMonthDates({});
+    setLoadedMonthKey("");
+    setMonthError("");
+    setSelectedDate("");
+    setSelectedTime("");
+
+    if (serviceCheckoutNotReady || servicesLoadFailed) {
+      setMonthLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setMonthLoading(true);
+
+    async function loadMonth() {
+      try {
+        const response = await fetch(
+          "/api/bookings/month-availability",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            cache: "no-store",
+            signal: controller.signal,
+            body: JSON.stringify({
+              bookingPageId: bookingPage.id,
+              serviceId: selectedServiceId || null,
+              month: monthKey,
+            }),
+          }
         );
 
-        // Do not show dates outside the configured
-        // booking horizon.
+        const result = await response.json();
 
-        const maxDate =
-          new Date(now);
-
-        maxDate.setDate(
-          now.getDate() +
-            bookingPage.max_days_ahead
-        );
-
-        maxDate.setHours(
-          23,
-          59,
-          59,
-          999
-        );
-
-        if (
-          date >
-          maxDate
-        ) {
-          continue;
+        if (!response.ok || !Array.isArray(result.dates)) {
+          throw new Error("Unable to load calendar");
         }
 
-        const day =
-          date
-            .toLocaleDateString(
-              "en-GB",
-              {
-                weekday:
-                  "short",
-              }
-            )
-            .toLowerCase()
-            .slice(
-              0,
-              3
-            );
+        const next: Record<string, boolean> = {};
 
-        if (
-          (bookingPage.availability?.[`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`] ?? bookingPage.availability?.[day])?.length
-        ) {
-          const year =
-            date.getFullYear();
+        for (const row of result.dates) {
+          next[row.booking_date] =
+            row.has_availability === true;
+        }
 
-          const month =
-            String(
-              date.getMonth() +
-                1
-            ).padStart(
-              2,
-              "0"
-            );
-
-          const dayNumber =
-            String(
-              date.getDate()
-            ).padStart(
-              2,
-              "0"
-            );
-
-          result.push(
-            `${year}-${month}-${dayNumber}`
+        if (!controller.signal.aborted) {
+          setMonthDates(next);
+          setLoadedMonthKey(monthRequestKey);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setMonthError(
+            "Unable to load calendar availability."
           );
         }
+      } finally {
+        if (!controller.signal.aborted) {
+          setMonthLoading(false);
+        }
       }
+    }
 
-      return result;
-    }, [
-      bookingPage.availability,
-      bookingPage.max_days_ahead,
-      weekOffset,
-    ]);
+    void loadMonth();
+
+    return () => controller.abort();
+  }, [
+    bookingPage.id,
+    selectedServiceId,
+    monthKey,
+    monthRequestKey,
+    serviceCheckoutNotReady,
+    servicesLoadFailed,
+  ]);
+
+  const calendarDays = useMemo(() => {
+    const [year, month] = monthKey.split("-").map(Number);
+
+    const first = new Date(Date.UTC(year, month - 1, 1));
+    const count = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const leading = (first.getUTCDay() + 6) % 7;
+
+    const cells: (string | null)[] =
+      Array.from({ length: leading }, () => null);
+
+    for (let day = 1; day <= count; day++) {
+      cells.push(
+        `${monthKey}-${String(day).padStart(2, "0")}`
+      );
+    }
+
+    while (cells.length % 7 !== 0) {
+      cells.push(null);
+    }
+
+    return cells;
+  }, [monthKey]);
 
   // ==================================================
   // AVAILABLE TIMES
@@ -725,116 +756,147 @@ export default function BookingClient({
       ================================================== */}
 
       <div>
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-4">
+          <p className="text-[9px] font-black uppercase tracking-[0.2em] text-[#0F3D32]">
+            {services.length > 0 ? "Step 2" : "Step 1"}
+          </p>
+          <h2 className="mt-1 text-lg font-semibold">
+            Choose a date
+          </h2>
+        </div>
 
-          <div>
-            <p className="text-[9px] font-black uppercase tracking-[0.2em] text-[#0F3D32]">
-              {services.length > 0 ? "Step 2" : "Step 1"}
-            </p>
-
-            <h2 className="mt-1 text-lg font-semibold">
-              Choose a date
-            </h2>
-          </div>
-
-          <div className="flex gap-2">
-
+        <div className="rounded-2xl border border-stone-200 bg-white p-3 sm:p-4">
+          <div className="mb-4 flex items-center justify-between">
             <button
               type="button"
-              disabled={
-                weekOffset ===
-                0
-              }
-              onClick={() =>
-                setWeekOffset(
-                  (
-                    value
-                  ) =>
-                    Math.max(
-                      0,
-                      value -
-                        1
-                    )
-                )
-              }
-              className="rounded-xl border border-stone-200 bg-white px-4 py-2 text-stone-600 transition hover:bg-stone-50 disabled:opacity-30"
+              aria-label="Previous month"
+              disabled={monthOffset === 0}
+              onClick={() => {
+                setSelectedDate("");
+                setSelectedTime("");
+                setMonthOffset(value => Math.max(0, value - 1));
+              }}
+              className="rounded-lg border border-stone-200 px-3 py-2 disabled:opacity-30"
             >
               ←
             </button>
 
+            <h3 className="text-sm font-semibold text-stone-900">
+              {monthLabel}
+            </h3>
+
             <button
               type="button"
-              onClick={() =>
-                setWeekOffset(
-                  (
-                    value
-                  ) =>
-                    value +
-                    1
-                )
-              }
-              className="rounded-xl border border-stone-200 bg-white px-4 py-2 text-stone-600 transition hover:bg-stone-50"
+              aria-label="Next month"
+              disabled={monthOffset >= maxMonthOffset}
+              onClick={() => {
+                setSelectedDate("");
+                setSelectedTime("");
+                setMonthOffset(value =>
+                  Math.min(maxMonthOffset, value + 1)
+                );
+              }}
+              className="rounded-lg border border-stone-200 px-3 py-2 disabled:opacity-30"
             >
               →
             </button>
-
           </div>
-        </div>
 
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-1">
-
-          {dates.length ===
-            0 && (
-            <div className="rounded-2xl border border-dashed border-stone-200 p-8 text-center">
-              <p className="text-sm text-stone-400">
-                No booking
-                dates are
-                available in
-                this week.
-              </p>
-            </div>
-          )}
-
-          {dates.map(
-            (date) => (
-              <button
-                key={
-                  date
-                }
-                type="button"
-                onClick={() =>
-                  setSelectedDate(
-                    date
-                  )
-                }
-                className={`rounded-xl border p-3 text-left transition ${
-                  selectedDate ===
-                  date
-                    ? "border-[#0F3D32] bg-[#0F3D32] text-white"
-                    : "border-stone-200 bg-white hover:border-stone-400"
-                }`}
+          <div className="mb-2 grid grid-cols-7 gap-1">
+            {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(day => (
+              <span
+                key={day}
+                className="py-2 text-center text-[10px] font-semibold text-stone-500"
               >
-                <p className="font-semibold">
-                  {new Date(
-                    `${date}T12:00:00`
-                  ).toLocaleDateString(
-                    "en-GB",
-                    {
-                      weekday:
-                        "long",
+                {day}
+              </span>
+            ))}
+          </div>
 
-                      day:
-                        "numeric",
+          <div className="grid grid-cols-7 gap-1">
+            {calendarDays.map((date, index) => {
+              if (!date) {
+                return <div key={`empty-${index}`} />;
+              }
 
-                      month:
-                        "long",
-                    }
-                  )}
-                </p>
+              const available =
+                monthReady &&
+                !monthLoading &&
+                !monthError &&
+                !serviceCheckoutNotReady &&
+                !servicesLoadFailed &&
+                monthDates[date] === true;
+
+              const selected = available && selectedDate === date;
+
+              return (
+                <button
+                  key={date}
+                  type="button"
+                  disabled={!available}
+                  aria-pressed={selected}
+                  aria-label={`${new Date(
+                    `${date}T12:00:00Z`
+                  ).toLocaleDateString("en-GB", {
+                    weekday: "long",
+                    day: "numeric",
+                    month: "long",
+                    year: "numeric",
+                    timeZone: "UTC",
+                  })}${available ? "" : ", unavailable"}`}
+                  onClick={() => {
+                    setSelectedTime("");
+                    setSelectedDate(date);
+                  }}
+                  className={`aspect-square min-h-8 rounded-lg text-xs font-semibold transition sm:text-sm ${
+                    selected
+                      ? "bg-[#0F3D32] text-white"
+                      : available
+                        ? "bg-emerald-50 text-[#0F3D32] hover:bg-emerald-100"
+                        : "cursor-not-allowed bg-stone-50 text-stone-400"
+                  }`}
+                >
+                  {Number(date.slice(-2))}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-4 flex flex-wrap gap-4 text-[10px] text-stone-500">
+            <span className="flex items-center gap-1.5">
+              <span className="h-3 w-3 rounded bg-emerald-100" />
+              Available
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-3 w-3 rounded bg-stone-100" />
+              Unavailable
+            </span>
+          </div>
+
+          {serviceCheckoutNotReady ? (
+            <p className="mt-3 text-xs text-stone-500">
+              Select a service to view available dates.
+            </p>
+          ) : monthLoading ? (
+            <p role="status" className="mt-3 text-xs text-stone-500">
+              Checking available dates…
+            </p>
+          ) : monthError ? (
+            <div role="alert" className="mt-3 text-xs text-red-700">
+              {monthError}
+              <button
+                type="button"
+                onClick={() => setMonthRetry(value => value + 1)}
+                className="ml-2 underline"
+              >
+                Retry
               </button>
-            )
-          )}
-
+            </div>
+          ) : monthReady && !Object.values(monthDates).some(Boolean) ? (
+            <p className="mt-3 text-xs text-stone-500">
+              No appointments available this month.
+            </p>
+          ) : null}
         </div>
       </div>
 

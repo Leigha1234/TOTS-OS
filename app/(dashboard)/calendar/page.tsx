@@ -2609,9 +2609,89 @@ export default function CalendarPage() {
       const response = await fetch("/api/bookings/create", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({bookingPageId:bookingPage.id,customerName:manualForm.name.trim(),customerEmail:manualForm.email.trim(),customerPhone:phone,appointmentNotes:manualForm.notes.trim(),startTime:start.toISOString(),meetingOption:manualForm.meetingOption,serviceId:service?.id ?? null})});
       const result = await response.json();
       if(!response.ok || !result.bookingId) throw new Error(result.error || "Unable to create booking");
-      setManualSuccess("Appointment booked. Confirmation emails have been queued. No online payment collected.");
-      setManualForm(p=>({...p,name:"",email:"",phone:"",notes:""}));
-      await syncCalendar();
+      setManualSuccess(
+        "Appointment booked. Sending confirmation emails…"
+      );
+
+      setManualForm(p => ({
+        ...p,
+        name: "",
+        email: "",
+        phone: "",
+        notes: "",
+      }));
+
+      try {
+        await syncCalendar();
+      } catch {
+        console.warn("Appointment saved; calendar refresh failed.");
+      }
+
+      let emailStatus = "sending";
+
+      try {
+        const { data: sessionData } =
+          await supabase.auth.getSession();
+
+        const token = sessionData.session?.access_token;
+
+        if (!token) {
+          throw new Error("No active session");
+        }
+
+        const deadline = Date.now() + 20000;
+
+        while (Date.now() < deadline) {
+          const statusResponse = await fetch(
+            "/api/bookings/notification-status",
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                bookingId: result.bookingId,
+              }),
+              cache: "no-store",
+              signal: AbortSignal.timeout(5000),
+            }
+          );
+
+          if (!statusResponse.ok) break;
+
+          const statusResult = await statusResponse.json();
+
+          emailStatus = statusResult.status;
+
+          if (
+            emailStatus === "sent" ||
+            emailStatus === "attention"
+          ) {
+            break;
+          }
+
+          await new Promise(resolve =>
+            setTimeout(resolve, 1500)
+          );
+        }
+      } catch {
+        console.warn("Appointment saved; email status unavailable.");
+      }
+
+      if (emailStatus === "sent") {
+        setManualSuccess(
+          "✓ Appointment booked. Emails sent! No online payment collected."
+        );
+      } else if (emailStatus === "attention") {
+        setManualSuccess(
+          "Appointment booked. Email delivery requires attention. No online payment collected."
+        );
+      } else {
+        setManualSuccess(
+          "Appointment booked. Email sending is not yet confirmed. No online payment collected."
+        );
+      }
     } catch(e) {setManualError(e instanceof Error ? e.message : "Unable to create booking");} finally {setManualBusy(false);}
   };
 

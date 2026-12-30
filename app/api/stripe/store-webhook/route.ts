@@ -3778,7 +3778,22 @@ async function syncMtcStoreSubscription(
   if (!product) throw new Error("MTC subscription product was not found.");
   if (product.external_system !== "mtc") return;
   if (!product.external_plan_code) throw new Error("MTC product has no plan code.");
-  await syncMtcMemberships({ trigger, subscriptionId: row.id });
+  if (process.env.MTC_DURABLE_MEMBERSHIP_SYNC_ENABLED !== "true") {
+    await syncMtcMemberships({ trigger, subscriptionId: row.id });
+    return;
+  }
+
+  const { error: queueError } = await supabaseAdmin.rpc(
+    "mtc_enqueue_membership_sync",
+    {
+      p_subscription_id: row.id,
+      p_trigger: trigger,
+    }
+  );
+
+  if (queueError) {
+    throw new Error("Unable to persist MTC membership sync request.");
+  }
 }
 
 // ============================================================
@@ -4045,15 +4060,15 @@ export async function POST(
             eventStripeAccountId,
           });
 
+        if (session.metadata?.order_id) {
+          await sendMtcPurchaseOnboardingSafely(session.metadata.order_id);
+          await syncPaidMtcCoursesSafely(session.metadata.order_id);
+        }
+
         if (subscriptionSynced) {
           await syncMtcStoreSubscription(subscriptionSynced,
             "membership_created"
           );
-        }
-
-        if (session.metadata?.order_id) {
-          await sendMtcPurchaseOnboardingSafely(session.metadata.order_id);
-          await syncPaidMtcCoursesSafely(session.metadata.order_id);
         }
 
         break;
@@ -4080,15 +4095,15 @@ export async function POST(
             eventStripeAccountId,
           });
 
+        if (session.metadata?.order_id) {
+          await sendMtcPurchaseOnboardingSafely(session.metadata.order_id);
+          await syncPaidMtcCoursesSafely(session.metadata.order_id);
+        }
+
         if (subscriptionSynced) {
           await syncMtcStoreSubscription(subscriptionSynced,
             "payment_succeeded"
           );
-        }
-
-        if (session.metadata?.order_id) {
-          await sendMtcPurchaseOnboardingSafely(session.metadata.order_id);
-          await syncPaidMtcCoursesSafely(session.metadata.order_id);
         }
 
         break;

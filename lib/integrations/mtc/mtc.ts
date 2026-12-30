@@ -144,9 +144,65 @@ export async function syncMtcMemberships(
     if (subscriptionId && (
       payload.success !== true || response.status === 207 ||
       payload.total !== 1 || payload.syncedCount !== 1 ||
-      payload.unresolvedCount !== 0
+      payload.unresolvedCount !== 0 ||
+      !Array.isArray(payload.synced) ||
+      payload.synced.length !== 1 ||
+      !isObject(payload.synced[0]) ||
+      payload.synced[0].totsSubscriptionId !== subscriptionId ||
+      typeof payload.synced[0].mtcSubscriptionId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        payload.synced[0].mtcSubscriptionId
+      )
     )) {
       throw new Error(`MTC did not confirm the requested membership ${subscriptionId}.`);
+    }
+
+    if (
+      subscriptionId &&
+      Array.isArray(payload.synced) &&
+      payload.synced.length === 1 &&
+      isObject(payload.synced[0])
+    ) {
+      const acknowledgement = payload.synced[0];
+
+      if (
+        acknowledgement.syncOutcome ===
+          "verified_purchase_receipt_acknowledged" ||
+        acknowledgement.syncOutcome ===
+          "verified_initial_purchase_applied"
+      ) {
+        if (
+          acknowledgement.billingSyncOwner !== "processor" ||
+          acknowledgement.originalPurchaseConfirmed !== true ||
+          typeof acknowledgement.originalPurchaseInvoiceId !== "string" ||
+          !/^in_[A-Za-z0-9]+$/.test(
+            acknowledgement.originalPurchaseInvoiceId
+          ) ||
+          acknowledgement.lifecycleApplied !== false ||
+          acknowledgement.membershipUpdated !== (
+            acknowledgement.syncOutcome ===
+              "verified_initial_purchase_applied"
+          )
+        ) {
+          throw new Error(
+            "MTC returned an invalid purchase acknowledgement."
+          );
+        }
+      }
+
+      if (
+        acknowledgement.syncOutcome ===
+          "processor_owned_acknowledged" &&
+        (
+          acknowledgement.membershipUpdated !== false ||
+          acknowledgement.originalPurchaseConfirmed === true ||
+          acknowledgement.lifecycleApplied === true
+        )
+      ) {
+        throw new Error(
+          "MTC returned a conflicting processor acknowledgement."
+        );
+      }
     }
 
     const result = payload as MtcMembershipSyncResult;

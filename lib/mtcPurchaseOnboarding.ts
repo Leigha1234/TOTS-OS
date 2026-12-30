@@ -67,7 +67,9 @@ export async function sendMtcPurchaseOnboardingSafely(orderId: string): Promise<
 
     const productIds = [...new Set(lines.map(line => line.product_id).filter((id): id is string => Boolean(id)))];
     const { data: products, error: productsError } = productIds.length
-      ? await supabase.from("store_products").select("id,external_system,external_plan_code").in("id", productIds)
+      ? await supabase.from("store_products").select("id,external_system,external_plan_code")
+        .eq("organisation_id", MTC_ORGANISATION_ID)
+        .in("id", productIds)
       : { data: [], error: null };
     if (productsError) throw productsError;
     // Only verified training products and integrated memberships.
@@ -130,7 +132,22 @@ export async function sendMtcPurchaseOnboardingSafely(orderId: string): Promise<
     }
 
     const appUrl = process.env.MTC_APP_URL;
-    if (!appUrl || !/^https:\/\//i.test(appUrl)) throw new Error("MTC_APP_URL must be an HTTPS link to the MTC app");
+    if (!appUrl) throw new Error("Missing MTC app URL");
+
+    const parsedAppUrl = new URL(appUrl);
+
+    if (
+      parsedAppUrl.protocol !== "https:" ||
+      parsedAppUrl.username ||
+      parsedAppUrl.password ||
+      parsedAppUrl.port ||
+      ![
+        "app.morayperformanceandwellbeing.com",
+        "moray-training-app.vercel.app",
+      ].includes(parsedAppUrl.hostname)
+    ) {
+      throw new Error("Invalid MTC app URL");
+    }
     const from = process.env.MTC_RESEND_FROM_EMAIL || process.env.RESEND_FROM_EMAIL;
     if (!from || !process.env.RESEND_API_KEY) throw new Error("Missing Resend configuration for MTC onboarding");
 

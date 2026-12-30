@@ -521,6 +521,74 @@ export async function GET(req: Request) {
           subscription.id
       );
 
+    const originalOrderIds = [
+      ...new Set(
+        subscriptions
+          .map((subscription) => subscription.order_id)
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
+
+    const originalOrdersById = new Map<
+      string,
+      {
+        checkoutSessionId: string;
+        stripeAccountId: string;
+        stripeCustomerId: string;
+      }
+    >();
+
+    for (
+      let offset = 0;
+      offset < originalOrderIds.length;
+      offset += 100
+    ) {
+      const { data: originalOrders, error: originalOrdersError } =
+        await supabaseAdmin
+          .from("store_orders")
+          .select(`
+            id,
+            organisation_id,
+            payment_status,
+            stripe_checkout_session_id,
+            stripe_account_id,
+            stripe_customer_id
+          `)
+          .eq("organisation_id", mtcOrganisationId)
+          .eq("payment_status", "paid")
+          .in("id", originalOrderIds.slice(offset, offset + 100));
+
+      if (originalOrdersError) {
+        throw new Error(
+          "Could not load original membership purchase records."
+        );
+      }
+
+      for (const order of originalOrders || []) {
+        const checkoutSessionId =
+          nullableString(order.stripe_checkout_session_id);
+
+        const stripeAccountId =
+          nullableString(order.stripe_account_id);
+
+        const stripeCustomerId =
+          nullableString(order.stripe_customer_id);
+
+        if (
+          checkoutSessionId &&
+          /^cs_live_[A-Za-z0-9]+$/.test(checkoutSessionId) &&
+          stripeAccountId &&
+          stripeCustomerId
+        ) {
+          originalOrdersById.set(order.id, {
+            checkoutSessionId,
+            stripeAccountId,
+            stripeCustomerId,
+          });
+        }
+      }
+    }
+
     // Resolve payer details from the linked ORBI customer record.
     // Store subscriptions may not contain a copied customer email.
     const payerCustomerIds = [
@@ -712,6 +780,27 @@ export async function GET(req: Request) {
 
             subscriptionId:
               subscription.id,
+
+            originalOrderId:
+              nullableString(subscription.order_id),
+
+            checkoutSessionId: (() => {
+              const order = subscription.order_id
+                ? originalOrdersById.get(subscription.order_id)
+                : undefined;
+
+              if (
+                !order ||
+                order.stripeAccountId !==
+                  nullableString(subscription.stripe_account_id) ||
+                order.stripeCustomerId !==
+                  nullableString(subscription.stripe_customer_id)
+              ) {
+                return null;
+              }
+
+              return order.checkoutSessionId;
+            })(),
 
             // ----------------------------------------------
             // BILLING IDENTITY

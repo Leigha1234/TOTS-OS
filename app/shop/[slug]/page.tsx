@@ -2659,6 +2659,13 @@ export default function ShopFrontPage() {
   function requestProduct(
     product: Product
   ) {
+    if (product.id === "9e0f2082-d795-45ab-bbc4-339f11e35365") {
+      window.location.href =
+        "mailto:moraytrainingclub@gmail.com?subject=" +
+        encodeURIComponent("Offshore Membership Enquiry");
+      return;
+    }
+
     setCartOpen(false);
 
     setMessageSent(false);

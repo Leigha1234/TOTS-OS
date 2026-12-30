@@ -384,6 +384,8 @@ export async function POST(req: Request) {
     const privateBody = body as CheckoutRequest & {
       invitationToken?: string;
       acceptedTerms?: boolean;
+      flexibleWorkersCheckout?: boolean;
+      employmentConfirmed?: boolean;
     };
 
     const invitationToken = cleanString(privateBody.invitationToken);
@@ -452,7 +454,55 @@ export async function POST(req: Request) {
       )
     );
 
-    if (restrictedProducts.length || invitationToken) {
+    const sharedFlexibleCheckout =
+      organisationId === "2c96d537-2be4-4917-8982-e7491300f15f" &&
+      storeSlug === "moray-training-club" &&
+      restrictedProducts.length === 1 &&
+      products.length === 1 &&
+      productIds.length === 1 &&
+      restrictedProducts[0].sku === "MTC-FLEXIBLE-WORKERS-10PACK" &&
+      restrictedProducts[0].purchase_access === "private" &&
+      !invitationToken &&
+      privateBody.flexibleWorkersCheckout === true;
+
+    if (sharedFlexibleCheckout) {
+      const product = restrictedProducts[0];
+      const email = cleanEmail(body.customer?.email);
+
+      if (
+        privateBody.acceptedTerms !== true ||
+        privateBody.employmentConfirmed !== true ||
+        !isValidEmail(email) ||
+        !cleanString(body.customer?.name) ||
+        !cleanString(body.customer?.phone) ||
+        quantityByProduct.get(product.id) !== 1 ||
+        product.is_active !== true ||
+        product.status !== "active" ||
+        product.purchase_type !== "one_off" ||
+        getSellingModel(product) !== "service" ||
+        Number(product.price) !== 120 ||
+        checkoutCurrency !== "gbp" ||
+        requestedDiscountCode ||
+        customUnitPriceByProduct.size
+      ) {
+        return NextResponse.json({
+          error: "Please check your details and confirm your eligibility."
+        }, {status: 403});
+      }
+
+      try {
+        await assertMtcPrivatePurchaseEligibility(email);
+      } catch (error) {
+        return NextResponse.json({
+          error: error instanceof Error
+            ? error.message
+            : "Membership eligibility could not be verified."
+        }, {status: 403});
+      }
+    }
+
+    if (!sharedFlexibleCheckout &&
+        (restrictedProducts.length || invitationToken)) {
       if (
         restrictedProducts.length !== 1 ||
         productIds.length !== 1 ||
@@ -545,6 +595,7 @@ export async function POST(req: Request) {
       if (product.is_active === false || product.status !== "active") return NextResponse.json({error: `${product.name} is no longer available.`}, {status: 400});
       if (
         blocksDirectCheckout(product) &&
+        !sharedFlexibleCheckout &&
         !(
           privateInvitation &&
           privateInvitation.product_id === product.id &&
@@ -708,7 +759,9 @@ export async function POST(req: Request) {
     const successUrl = isJanuaryResetCheckout
       ? `${resetUrl}/onboarding?session_id={CHECKOUT_SESSION_ID}`
       : isMtcMembershipCheckout ? `${mtcMembershipUrl}?purchase=success&session_id={CHECKOUT_SESSION_ID}` : `${baseUrl}/shop/${encodeURIComponent(storeSlug)}/success?session_id={CHECKOUT_SESSION_ID}`;
-    const cancelUrl = isJanuaryResetCheckout
+    const cancelUrl = sharedFlexibleCheckout
+      ? `${baseUrl}/shop/moray-training-club/flexible-workers`
+      : isJanuaryResetCheckout
       ? `${resetUrl}/your-plan?cancelled=1`
       : isMtcMembershipCheckout ? `${mtcMembershipUrl}?purchase=cancelled` : `${baseUrl}/shop/${encodeURIComponent(storeSlug)}?checkout=cancelled`;
     const subscriptionProductIds = subscriptionLines.map(line => line.product.id).join(",");
@@ -747,6 +800,14 @@ export async function POST(req: Request) {
       ];
       metadata.rooted_market_stall = "2026-11-28";
     }
+    if (sharedFlexibleCheckout) {
+      metadata.flexible_workers_shared = "true";
+      metadata.flexible_workers_terms_version = "2026-12-30-v1";
+      metadata.flexible_workers_terms_accepted_at = new Date().toISOString();
+      metadata.flexible_workers_employment_confirmed = "true";
+      sessionParams.payment_method_types = ["card"];
+    }
+
     if (customerEmail) sessionParams.customer_email = customerEmail;
     if (requiresShipping) sessionParams.shipping_address_collection = {allowed_countries: ["GB"]};
     if (isSubscriptionCheckout) sessionParams.subscription_data = {metadata};

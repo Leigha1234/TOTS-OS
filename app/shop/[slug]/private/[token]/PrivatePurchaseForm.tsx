@@ -6,6 +6,7 @@ type Props = {
   storeSlug: string;
   storeName: string;
   token: string;
+  sharedFlexible?: boolean;
   email: string;
   customerName: string;
   product: {
@@ -24,6 +25,7 @@ export default function PrivatePurchaseForm({
   storeSlug,
   storeName,
   token,
+  sharedFlexible = false,
   email,
   customerName,
   product,
@@ -33,6 +35,8 @@ export default function PrivatePurchaseForm({
   const [firstName, setFirstName] = useState(nameParts[0] || "");
   const [lastName, setLastName] = useState(nameParts.slice(1).join(" "));
   const [phone, setPhone] = useState("");
+  const [purchaseEmail, setPurchaseEmail] = useState(email);
+  const [employmentConfirmed, setEmploymentConfirmed] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -48,7 +52,8 @@ export default function PrivatePurchaseForm({
   async function checkout(event: React.FormEvent) {
     event.preventDefault();
 
-    if (!accepted || loading) return;
+    if (!accepted || loading ||
+        (sharedFlexible && !employmentConfirmed)) return;
 
     setLoading(true);
     setError("");
@@ -59,12 +64,14 @@ export default function PrivatePurchaseForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           storeSlug,
-          invitationToken: token,
+          invitationToken: sharedFlexible ? undefined : token,
+          flexibleWorkersCheckout: sharedFlexible,
+          employmentConfirmed,
           acceptedTerms: true,
           items: [{ productId: product.id, quantity: 1 }],
           customer: {
             name: `${firstName} ${lastName}`.trim(),
-            email,
+            email: purchaseEmail,
             phone,
           },
           beneficiaries: product.offshore
@@ -105,7 +112,7 @@ export default function PrivatePurchaseForm({
 
         <div className="mt-6 rounded-3xl border border-white/10 bg-white/5 p-6 sm:p-8">
           <span className="rounded-full bg-yellow-300 px-3 py-1 text-xs font-bold text-black">
-            Private invitation
+            {sharedFlexible ? "Flexible workers" : "Private invitation"}
           </span>
 
           <h1 className="mt-5 text-3xl font-bold">{product.name}</h1>
@@ -143,11 +150,13 @@ export default function PrivatePurchaseForm({
             </div>
 
             <label className="block text-sm">
-              Approved email address
+              {sharedFlexible ? "Email address" : "Approved email address"}
               <input
                 type="email"
-                value={email}
-                readOnly
+                value={purchaseEmail}
+                required
+                onChange={e => setPurchaseEmail(e.target.value)}
+                readOnly={!sharedFlexible}
                 className="mt-2 w-full rounded-xl bg-stone-800 p-3 text-stone-300"
               />
               <span className="mt-2 block text-xs text-stone-400">
@@ -184,6 +193,20 @@ export default function PrivatePurchaseForm({
               </label>
             </div>
 
+            {sharedFlexible && (
+              <label className="flex items-start gap-3 text-sm">
+                <input
+                  type="checkbox"
+                  required
+                  checked={employmentConfirmed}
+                  onChange={e => setEmploymentConfirmed(e.target.checked)}
+                />
+                I confirm that my employment prevents me from
+                committing to a regular weekly membership and
+                that I can provide proof of work if requested.
+              </label>
+            )}
+
             {error && (
               <p role="alert" className="rounded-xl bg-red-950 p-3 text-sm text-red-200">
                 {error}
@@ -191,10 +214,12 @@ export default function PrivatePurchaseForm({
             )}
 
             <button
-              disabled={!accepted || loading}
+              disabled={!accepted || loading ||
+                (sharedFlexible && !employmentConfirmed)}
               className="w-full rounded-xl bg-yellow-300 p-4 font-bold text-black disabled:opacity-40"
             >
-              {loading ? "Preparing checkout..." : "Continue to secure payment"}
+              {loading ? "Preparing checkout..." :
+                sharedFlexible ? "Buy now – £120" : "Continue to secure payment"}
             </button>
 
             <p className="text-center text-xs text-stone-400">

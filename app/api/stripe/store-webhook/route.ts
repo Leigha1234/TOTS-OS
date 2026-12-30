@@ -2582,6 +2582,33 @@ async function verifyPrivatePurchasePayment(
     )
   );
 
+  if (session.metadata?.flexible_workers_shared === "true") {
+    if (
+      invitationId ||
+      order.organisation_id !== "2c96d537-2be4-4917-8982-e7491300f15f" ||
+      items.length !== 1 ||
+      items[0].sku !== "MTC-FLEXIBLE-WORKERS-10PACK" ||
+      items[0].quantity !== 1 ||
+      Number(items[0].unit_price) !== 120 ||
+      Number(items[0].total) !== 120 ||
+      session.mode !== "payment" ||
+      session.amount_total !== 12000 ||
+      session.currency !== "gbp" ||
+      !eventStripeAccountId ||
+      eventStripeAccountId !== order.stripe_account_id ||
+      session.metadata?.flexible_workers_terms_version !== "2026-12-30-v1" ||
+      !session.metadata?.flexible_workers_terms_accepted_at ||
+      session.metadata?.flexible_workers_employment_confirmed !== "true" ||
+      !normaliseEmail(order.customer_email) ||
+      normaliseEmail(order.customer_email) !==
+        normaliseEmail(getCustomerEmail(session))
+    ) {
+      throw new Error("Flexible workers purchase could not be verified.");
+    }
+
+    return null;
+  }
+
   if (!restricted.length && !invitationId) return null;
 
   if (!invitationId || items.length !== 1 || items[0].quantity !== 1) {

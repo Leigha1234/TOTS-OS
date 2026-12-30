@@ -1,3 +1,8 @@
+import {
+  isPrivateOffshoreAgreement,
+  offshoreCancellationDate,
+} from "@/lib/offshoreCancellationPolicy";
+
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import Stripe from "stripe";
@@ -571,6 +576,23 @@ export async function POST(
         },
         409
       );
+    }
+
+    const currentSubscription = await stripe.subscriptions.retrieve(
+      stripeSubscriptionId,
+      {},
+      { stripeAccount: stripeAccountId }
+    );
+
+    if (isPrivateOffshoreAgreement(currentSubscription)) {
+      const earliestEnd = offshoreCancellationDate(currentSubscription);
+
+      return json({
+        error: "This offshore membership requires staff-managed cancellation under its agreed minimum term and notice period.",
+        earliestCancellationDate: earliestEnd
+          ? new Date(earliestEnd * 1000).toISOString()
+          : null,
+      }, 409);
     }
 
     const updatedSubscription =

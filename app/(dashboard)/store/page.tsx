@@ -86,6 +86,7 @@ type Product = {
   sort_order?: number | null;
   selling_model?: string | null;
   purchase_type?: string | null;
+  purchase_access?: "public" | "contact_only" | "private" | null;
   billing_interval?: string | null;
   beneficiary_mode?: string | null;
   product_type?: string | null;
@@ -223,6 +224,7 @@ type ProductDraft = {
   show_image: boolean;
   selling_model: string;
   purchase_type: string;
+  purchase_access: "public" | "contact_only" | "private";
   billing_interval: string;
   beneficiary_mode: string;
   product_type: string;
@@ -374,6 +376,7 @@ const blankProduct: ProductDraft = {
   show_image: true,
   selling_model: "physical",
   purchase_type: "one_off",
+  purchase_access: "public",
   billing_interval: "",
   beneficiary_mode: "none",
   product_type: "product",
@@ -1160,6 +1163,169 @@ export default function StoreDashboardPage() {
     setProductModalOpen(true);
   }
 
+  async function generatePrivatePurchaseLink(product: Product) {
+    const customerEmail = window.prompt("Customer's email address:");
+
+    if (!customerEmail?.trim()) return;
+
+    const customerName = window.prompt("Customer's name (optional):") || "";
+
+    const eligibilityVerified = window.confirm(
+      "Have you checked the customer's employment eligibility and confirmed this is the appropriate product for them?"
+    );
+
+    if (!eligibilityVerified) return;
+
+    const eligibilityNotes = window.prompt(
+      "Eligibility notes (optional). Do not include sensitive documents:"
+    ) || "";
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        throw new Error("Please sign in again.");
+      }
+
+      const response = await fetch("/api/store/purchase-invitations", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          organisationId: product.organisation_id,
+          productId: product.id,
+          customerEmail,
+          customerName,
+          eligibilityVerified,
+          eligibilityNotes,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || "Could not generate private link.");
+      }
+
+      window.prompt(
+        "Private purchase link — valid for seven days. Copy and send to the approved customer:",
+        result.url
+      );
+    } catch (error) {
+      window.alert(
+        error instanceof Error ? error.message : "Could not generate link."
+      );
+    }
+  }
+
+  async function managePrivateInvitations(product: Product) {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        throw new Error("Please sign in again.");
+      }
+
+      const headers = {
+        Authorization: `Bearer ${session.access_token}`,
+        "Content-Type": "application/json",
+      };
+
+      const params = new URLSearchParams({
+        organisationId: product.organisation_id,
+        productId: product.id,
+      });
+
+      const response = await fetch(
+        `/api/store/purchase-invitations?${params}`,
+        { headers, cache: "no-store" }
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || "Could not load invitations.");
+      }
+
+      const allRows = result.invitations;
+
+      if (!Array.isArray(allRows)) {
+        throw new Error("Unexpected invitation response.");
+      }
+
+      const rows = allRows.filter(
+        (row) => row.product_id === product.id
+      );
+
+      if (!rows.length) {
+        window.alert("No invitations found for this product.");
+        return;
+      }
+
+      const list = rows.map((row, index) => {
+        const expired =
+          row.status === "pending" &&
+          new Date(row.expires_at).getTime() <= Date.now();
+
+        return [
+          `${index + 1}. ${row.customer_name || row.customer_email}`,
+          `Email: ${row.customer_email}`,
+          `Status: ${expired ? "expired" : row.status}`,
+          `Expires: ${new Date(row.expires_at).toLocaleDateString("en-GB")}`,
+        ].join("\\n");
+      }).join("\\n\\n");
+
+      const choice = window.prompt(
+        `${product.name}\\n\\n${list}\\n\\nEnter an invitation number to revoke it, or press Cancel to close.`
+      );
+
+      if (!choice) return;
+
+      const index = Number(choice) - 1;
+
+      if (!Number.isInteger(index) || !rows[index]) {
+        throw new Error("Invalid invitation number.");
+      }
+
+      const selected = rows[index];
+
+      if (selected.status !== "pending" || selected.order_id) {
+        throw new Error("Only unused invitations can be revoked.");
+      }
+
+      if (!window.confirm(
+        `Revoke the invitation for ${selected.customer_email}?`
+      )) return;
+
+      const revoked = await fetch(
+        "/api/store/purchase-invitations",
+        {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({
+            organisationId: product.organisation_id,
+            invitationId: selected.id,
+            action: "revoke",
+          }),
+        }
+      );
+
+      const revokedResult = await revoked.json();
+
+      if (!revoked.ok || !revokedResult.success) {
+        throw new Error(revokedResult.error || "Could not revoke invitation.");
+      }
+
+      window.alert("Invitation revoked successfully.");
+    } catch (error) {
+      window.alert(
+        error instanceof Error ? error.message : "Could not manage invitations."
+      );
+    }
+  }
+
   function openEditProduct(product: Product) {
     setEditingProduct(product);
     setAiCopy(null);
@@ -1190,6 +1356,7 @@ export default function StoreDashboardPage() {
       show_image: Boolean(product.image_url),
       selling_model: product.selling_model ?? "physical",
       purchase_type: product.purchase_type ?? "one_off",
+      purchase_access: product.purchase_access ?? "public",
       billing_interval: product.billing_interval ?? "",
       beneficiary_mode: product.beneficiary_mode ?? "none",
       product_type: product.product_type ?? "product",
@@ -1296,6 +1463,7 @@ export default function StoreDashboardPage() {
         is_active: draft.is_active,
         selling_model: draft.selling_model,
         purchase_type: draft.purchase_type,
+        purchase_access: draft.purchase_access,
         billing_interval:
           draft.purchase_type === "one_off"
             ? null
@@ -2249,6 +2417,28 @@ export default function StoreDashboardPage() {
 
                         <td className="px-6 py-4">
                           <div className="flex justify-end gap-2">
+                            {(product.purchase_access === "contact_only" ||
+                              product.purchase_access === "private") && (
+                              <button
+                                type="button"
+                                onClick={() => void generatePrivatePurchaseLink(product)}
+                                className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                              >
+                                Generate private link
+                              </button>
+                            )}
+
+                            {(product.purchase_access === "contact_only" ||
+                              product.purchase_access === "private") && (
+                              <button
+                                type="button"
+                                onClick={() => void managePrivateInvitations(product)}
+                                className="rounded-lg border border-stone-200 px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                              >
+                                Manage invitations
+                              </button>
+                            )}
+
                             <button
                               type="button"
                               onClick={() => openEditProduct(product)}
@@ -3389,6 +3579,32 @@ export default function StoreDashboardPage() {
                     <Field label="Compare at price"><div className="relative"><span className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-stone-400">£</span><input type="number" min="0" step="0.01" value={draft.compare_at_price} onChange={(event) => setDraft((current) => ({ ...current, compare_at_price: event.target.value }))} className={`${inputClass} pl-8`} placeholder="Optional" /></div></Field>
                     <Field label="Cost price"><div className="relative"><span className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-stone-400">£</span><input type="number" min="0" step="0.01" value={draft.cost_price} onChange={(event) => setDraft((current) => ({ ...current, cost_price: event.target.value }))} className={`${inputClass} pl-8`} placeholder="Optional" /></div></Field>
                     <Field label="Selling model"><select value={draft.selling_model} onChange={(event) => setDraft((current) => ({ ...current, selling_model: event.target.value }))} className={inputClass}><option value="physical">Physical product</option><option value="digital_download">Digital download</option><option value="digital_delivery">Digital delivery</option><option value="collect">Collection</option><option value="customisable">Customisable</option><option value="request_to_order">Request to order</option><option value="service">Service</option></select></Field>
+                    <Field label="Purchase access" className="md:col-span-2">
+                      <div className="space-y-2">
+                        <select
+                          value={draft.purchase_access}
+                          onChange={(event) =>
+                            setDraft((current) => ({
+                              ...current,
+                              purchase_access: event.target.value as ProductDraft["purchase_access"],
+                            }))
+                          }
+                          className={inputClass}
+                        >
+                          <option value="public">Public — anyone can purchase</option>
+                          <option value="contact_only">Contact only — approval required</option>
+                          <option value="private">Private — approved link only</option>
+                        </select>
+                        <p className="text-xs text-stone-500">
+                          {draft.purchase_access === "public"
+                            ? "Visible in your shop and available through normal checkout."
+                            : draft.purchase_access === "contact_only"
+                            ? "Visible in your shop, but customers must contact you before purchasing."
+                            : "Hidden from your public shop. Customers require an approved purchase link."}
+                        </p>
+                      </div>
+                    </Field>
+
                     <Field label="Purchase type">
                       <select
                         value={draft.purchase_type}

@@ -94,7 +94,8 @@ export async function sendMtcPurchaseOnboardingSafely(orderId: string): Promise<
       line.product_id &&
       (
         integratedIds.has(line.product_id) ||
-        trainingProductIds.has(line.product_id)
+        trainingProductIds.has(line.product_id) ||
+        line.sku === "MTC-FLEXIBLE-WORKERS-10PACK"
       )
     );
 
@@ -144,6 +145,20 @@ export async function sendMtcPurchaseOnboardingSafely(orderId: string): Promise<
       const isCourse = names.some(value => /\bcourse\b/i.test(value));
       const isMembership = names.some(value => /\bmembership\b|\bunlimited\b|\b3pw\b/i.test(value));
       const intro = isCourse ? "Your course purchase is confirmed!" : isMembership ? "Your membership purchase is confirmed!" : "Your MTC purchase is confirmed!";
+      const isFlexiblePack = eligible.some(
+        line => line.sku === "MTC-FLEXIBLE-WORKERS-10PACK"
+      );
+
+      const isOffshore = eligible.some(
+        line => line.product_id === "9e0f2082-d795-45ab-bbc4-339f11e35365"
+      );
+
+      const purchaseDetails = isFlexiblePack
+        ? "Your 10 class credits are valid for three months from purchase. Use them for CrossFit, HYROX and other eligible coached adult classes. You can view your remaining credits and expiry date in the MTC app."
+        : isOffshore
+          ? "Your Offshore Membership includes unlimited classes while you are home for £49 per month, with no joining fee. A three-month minimum term and 30 days' cancellation notice apply."
+          : "Booking access depends on your membership or course.";
+
       const standardHtml = `
         <div style="background:#111;color:#fff;padding:32px;font-family:Arial;border-radius:12px">
           <p style="color:#c9a84c;font-weight:bold">MORAY TRAINING CLUB</p>
@@ -151,7 +166,7 @@ export async function sendMtcPurchaseOnboardingSafely(orderId: string): Promise<
           <p>Hi ${escapeHtml(name)},</p>
           <p><strong>Your purchase:</strong> ${escapeHtml(description)}</p>
           <p>Use the same email address you used at checkout when signing into or creating your MTC account.</p>
-          <p>Booking access depends on your membership or course.</p>
+          <p>${escapeHtml(purchaseDetails)}</p>
           <p><a href="${escapeHtml(appUrl)}" style="display:inline-block;background:#c9a84c;color:#111;padding:16px 24px;border-radius:8px;font-weight:bold;text-decoration:none">OPEN THE MTC APP</a></p>
           <p>Need help? Contact moraytrainingclub@gmail.com.</p>
           <p>See you soon!<br>The MTC Team</p>
@@ -183,7 +198,7 @@ export async function sendMtcPurchaseOnboardingSafely(orderId: string): Promise<
         html,
         text: isJanuaryReset
           ? `Hi ${name}, your January Reset payment is confirmed. Complete your onboarding at ${resetLink} using your checkout email.`
-          : `Hi ${name},\n\n${intro}\nYour purchase: ${description}\n\nOpen the MTC app to book your sessions: ${appUrl}\nSign in or create an account with the email used at checkout. If you purchased for someone else, follow the family/account setup instructions.\n\nSee you soon!\nThe MTC Team`,
+          : `Hi ${name},\n\n${intro}\nYour purchase: ${description}\n\n${purchaseDetails}\n\nOpen the MTC app to book your sessions: ${appUrl}\nSign in or create an account with the email used at checkout. If you purchased for someone else, follow the family/account setup instructions.\n\nSee you soon!\nThe MTC Team`,
       });
       if (error) throw error;
       const { error: markError } = await supabase.from("mtc_purchase_onboarding_emails")

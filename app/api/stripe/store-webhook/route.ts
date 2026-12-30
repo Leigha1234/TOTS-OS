@@ -2353,6 +2353,7 @@ async function finaliseOrderPaid({
   shippingAddress,
   stripeTotal,
   eventStripeAccountId,
+  verifiedPaidAt,
 }: {
   order: StoreOrderRow;
   session: Stripe.Checkout.Session;
@@ -2364,6 +2365,7 @@ async function finaliseOrderPaid({
     | null;
   stripeTotal: number;
   eventStripeAccountId: string | null;
+  verifiedPaidAt?: string;
 }) {
   const paymentIntentId =
     getPaymentIntentId(
@@ -2443,7 +2445,7 @@ async function finaliseOrderPaid({
           now,
 
         paid_at:
-          now,
+          verifiedPaidAt || now,
 
         updated_at:
           now,
@@ -2518,6 +2520,9 @@ async function fulfilMtcCourseAndWalkInCredits({
       email,
       sku,
       quantity: item.quantity,
+      ...(sku === "MTC-FLEXIBLE-WORKERS-10PACK"
+        ? { purchasedAt: order.paid_at || undefined }
+        : {}),
       planLabel: asString(item.product_name) || "Walk-In Session",
     });
     if (!result.success) {
@@ -2538,12 +2543,149 @@ async function fulfilMtcCourseAndWalkInCredits({
 // COMPLETE ORDER
 // ============================================================
 
+
+async function verifyPrivatePurchasePayment(
+  order: StoreOrderRow,
+  session: Stripe.Checkout.Session,
+  eventStripeAccountId: string | null,
+) {
+  const {data: items, error: itemsError} = await supabaseAdmin
+    .from("store_order_items")
+    .select("product_id,sku,quantity,unit_price,total")
+    .eq("order_id", order.id);
+
+  if (itemsError || !items?.length) {
+    throw new Error("Order items could not be verified.");
+  }
+
+  const {data: products, error: productsError} = await supabaseAdmin
+    .from("store_products")
+    .select("id,purchase_access")
+    .eq("organisation_id", order.organisation_id)
+    .in("id", items.map(item => item.product_id));
+
+  if (productsError) throw productsError;
+
+  const invitationId = session.metadata?.private_invitation_id;
+
+  const restricted = items.filter(item =>
+    products?.some(product =>
+      product.id === item.product_id &&
+      ["private", "contact_only"].includes(product.purchase_access)
+    ) ||
+    (
+      order.organisation_id === "2c96d537-2be4-4917-8982-e7491300f15f" &&
+      (
+        item.product_id === "9e0f2082-d795-45ab-bbc4-339f11e35365" ||
+        item.sku === "MTC-FLEXIBLE-WORKERS-10PACK"
+      )
+    )
+  );
+
+  if (!restricted.length && !invitationId) return null;
+
+  if (!invitationId || items.length !== 1 || items[0].quantity !== 1) {
+    throw new Error("Private purchase authorisation is missing.");
+  }
+
+  const {data: invitation, error} = await supabaseAdmin
+    .from("store_purchase_invitations")
+    .select("*")
+    .eq("id", invitationId)
+    .eq("order_id", order.id)
+    .eq("organisation_id", order.organisation_id)
+    .eq("product_id", items[0].product_id)
+    .maybeSingle();
+
+  if (
+    error ||
+    !invitation ||
+    !invitation.eligibility_verified ||
+    invitation.revoked_at ||
+    !["checkout_started", "redeemed"].includes(invitation.status) ||
+    invitation.stripe_checkout_session_id !== session.id ||
+    !eventStripeAccountId ||
+    eventStripeAccountId !== order.stripe_account_id ||
+    session.metadata?.private_terms_version !== "2026-12-30-v1" ||
+    !session.metadata?.private_terms_accepted_at ||
+    normaliseEmail(order.customer_email) !==
+      normaliseEmail(invitation.customer_email) ||
+    normaliseEmail(getCustomerEmail(session)) !==
+      normaliseEmail(invitation.customer_email)
+  ) {
+    throw new Error("Private purchase authorisation could not be verified.");
+  }
+
+  const offshore =
+    items[0].product_id === "9e0f2082-d795-45ab-bbc4-339f11e35365";
+
+  const flexible =
+    items[0].sku === "MTC-FLEXIBLE-WORKERS-10PACK";
+
+  if (
+    session.amount_total !== Math.round(Number(items[0].total) * 100) ||
+    session.currency !== String(order.currency).toLowerCase() ||
+    ((offshore || flexible) && session.currency !== "gbp") ||
+    (offshore && (
+      session.amount_total !== 4900 ||
+      session.mode !== "subscription"
+    )) ||
+    (flexible && (
+      session.amount_total !== 12000 ||
+      session.mode !== "payment"
+    ))
+  ) {
+    throw new Error("Private purchase payment amount could not be verified.");
+  }
+
+  return invitation;
+}
+
+async function redeemPrivatePurchaseInvitation(
+  invitationId: string,
+  orderId: string,
+  sessionId: string,
+) {
+  const {data: invitation, error} = await supabaseAdmin
+    .from("store_purchase_invitations")
+    .update({
+      status: "redeemed",
+      redeemed_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", invitationId)
+    .eq("order_id", orderId)
+    .eq("stripe_checkout_session_id", sessionId)
+    .eq("status", "checkout_started")
+    .select("id")
+    .maybeSingle();
+
+  if (error) throw error;
+
+  if (!invitation) {
+    const {data: existing, error: lookupError} = await supabaseAdmin
+      .from("store_purchase_invitations")
+      .select("id")
+      .eq("id", invitationId)
+      .eq("order_id", orderId)
+      .eq("stripe_checkout_session_id", sessionId)
+      .eq("status", "redeemed")
+      .maybeSingle();
+
+    if (lookupError || !existing) {
+      throw new Error("Private invitation redemption could not be confirmed.");
+    }
+  }
+}
+
 export async function completeStoreOrder({
   session,
   eventStripeAccountId,
+  paymentEventCreated,
 }: {
   session: Stripe.Checkout.Session;
   eventStripeAccountId: string | null;
+  paymentEventCreated: number;
 }) {
   const orderId =
     asString(
@@ -2596,6 +2738,12 @@ export async function completeStoreOrder({
     eventStripeAccountId,
   });
 
+  const privateInvitation = await verifyPrivatePurchasePayment(
+    order,
+    session,
+    eventStripeAccountId,
+  );
+
   await saveStripeReferences({
     order,
     session,
@@ -2617,12 +2765,9 @@ export async function completeStoreOrder({
     order.customer_name;
 
   const customerEmail =
-    getCustomerEmail(
-      session
-    ) ||
-    normaliseEmail(
-      order.customer_email
-    );
+    privateInvitation?.customer_email ||
+    getCustomerEmail(session) ||
+    normaliseEmail(order.customer_email);
 
   const customerPhone =
     getCustomerPhone(
@@ -2703,6 +2848,14 @@ export async function completeStoreOrder({
       customerEmail,
     });
 
+    if (privateInvitation) {
+      await redeemPrivatePurchaseInvitation(
+        privateInvitation.id,
+        order.id,
+        session.id,
+      );
+    }
+
     return;
   }
 
@@ -2746,6 +2899,17 @@ export async function completeStoreOrder({
 
     return;
   }
+
+  if (
+    !Number.isSafeInteger(paymentEventCreated) ||
+    paymentEventCreated <= 0 ||
+    paymentEventCreated * 1000 > Date.now() + 60000
+  ) {
+    throw new Error("Invalid Stripe payment event timestamp.");
+  }
+
+  const verifiedPaidAt =
+    new Date(paymentEventCreated * 1000).toISOString();
 
   const claimed =
     await claimOrderForPaymentProcessing(
@@ -2835,6 +2999,7 @@ export async function completeStoreOrder({
       shippingAddress,
       stripeTotal,
       eventStripeAccountId,
+      verifiedPaidAt,
     });
   } catch (
     finaliseError
@@ -3844,6 +4009,7 @@ export async function POST(
         await completeStoreOrder({
           session,
           eventStripeAccountId,
+          paymentEventCreated: event.created,
         });
 
         const subscriptionSynced =
@@ -3878,6 +4044,7 @@ export async function POST(
         await completeStoreOrder({
           session,
           eventStripeAccountId,
+          paymentEventCreated: event.created,
         });
 
         const subscriptionSynced =

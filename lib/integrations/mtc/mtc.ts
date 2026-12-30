@@ -200,6 +200,7 @@ export type MtcPackCreditGrant = {
   sku: string;
   quantity: number;
   planLabel?: string;
+  purchasedAt?: string;
 };
 
 export type MtcPackCreditGrantResult = {
@@ -218,6 +219,14 @@ export async function grantMtcPackCreditsSafely(
 ): Promise<MtcPackCreditGrantResult> {
   try {
     const expectedCredits = expectedMtcCredits(grant.sku, grant.quantity);
+
+    if (grant.sku === "MTC-FLEXIBLE-WORKERS-10PACK") {
+      const purchasedAt = Date.parse(grant.purchasedAt || "");
+
+      if (!Number.isFinite(purchasedAt) || purchasedAt > Date.now() + 60000) {
+        throw new Error("Flexible workers' pack requires a valid payment timestamp.");
+      }
+    }
     const url = getMtcCreditGrantUrl();
     const secret = getMtcIntegrationSecret();
 
@@ -275,5 +284,34 @@ export async function grantMtcPackCreditsSafely(
       error: message,
     });
     return { success: false, error: message };
+  }
+}
+
+export async function assertMtcPrivatePurchaseEligibility(
+  email: string
+): Promise<void> {
+  const url = new URL(
+    "/api/integrations/tots/purchase-eligibility",
+    getMtcCreditGrantUrl()
+  );
+
+  const response = await postToMtc(
+    url.toString(),
+    getMtcIntegrationSecret(),
+    { email }
+  );
+
+  const { payload } = await parseResponse(response);
+
+  if (!response.ok || payload.success !== true) {
+    throw new Error(
+      "Membership eligibility could not be verified. Please contact MTC."
+    );
+  }
+
+  if (payload.eligible !== true) {
+    throw new Error(
+      "Existing members must contact MTC before purchasing this product."
+    );
   }
 }

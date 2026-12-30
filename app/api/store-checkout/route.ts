@@ -1,3 +1,9 @@
+import { assertMtcPrivatePurchaseEligibility } from "@/lib/integrations/mtc/mtc";
+import {
+  getPurchaseInvitation,
+  normaliseInvitationEmail,
+} from "@/lib/store/purchase-invitations";
+
 import { resolveMtcCreditSku } from "@/lib/integrations/mtc/credit-products";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
@@ -64,6 +70,7 @@ type StoreProductRow = {
   price: number | string; compare_at_price: number | string | null;
   stock: number; inventory_quantity: number; track_inventory: boolean;
   is_active: boolean; status: string; image_url: string | null;
+  purchase_access: "public" | "contact_only" | "private";
 };
 type StoreDiscountRow = {
   id: string; organisation_id: string; code: string; discount_type: string;
@@ -124,6 +131,7 @@ function getSellingModel(product: StoreProductRow): SellingModel {
 }
 function isPhysicalProduct(product: StoreProductRow) { return getSellingModel(product) === "physical"; }
 function blocksDirectCheckout(product: StoreProductRow) {
+  if (product.purchase_access !== "public") return true;
   const model = getSellingModel(product);
   return model === "customisable" || model === "request_to_order";
 }
@@ -373,6 +381,16 @@ export async function POST(req: Request) {
     const body = await req.json() as CheckoutRequest;
     const storeSlug = cleanString(body.storeSlug).toLowerCase();
     const requestedDiscountCode = cleanString(body.discountCode).toUpperCase();
+    const privateBody = body as CheckoutRequest & {
+      invitationToken?: string;
+      acceptedTerms?: boolean;
+    };
+
+    const invitationToken = cleanString(privateBody.invitationToken);
+
+    let privateInvitation:
+      Awaited<ReturnType<typeof getPurchaseInvitation>> | null = null;
+
     const requestedItems = Array.isArray(body.items) ? body.items : [];
     const requestedBeneficiaries = Array.isArray(body.beneficiaries) ? body.beneficiaries : [];
     if (!storeSlug) return NextResponse.json({error: "Store slug is required."}, {status: 400});
@@ -410,7 +428,7 @@ export async function POST(req: Request) {
     const productIds = Array.from(quantityByProduct.keys());
     if (!productIds.length) return NextResponse.json({error: "Your basket contains no valid items."}, {status: 400});
     const {data: productRows, error: productError} = await supabaseAdmin.from("store_products")
-      .select("id,organisation_id,name,slug,description,sku,category,selling_model,purchase_type,billing_interval,external_system,external_plan_code,beneficiary_mode,family_addon_eligible,family_addon_discount,family_addon_requires_couples,stripe_product_id,stripe_price_id,price,compare_at_price,stock,inventory_quantity,track_inventory,is_active,status,image_url")
+      .select("id,organisation_id,purchase_access,name,slug,description,sku,category,selling_model,purchase_type,billing_interval,external_system,external_plan_code,beneficiary_mode,family_addon_eligible,family_addon_discount,family_addon_requires_couples,stripe_product_id,stripe_price_id,price,compare_at_price,stock,inventory_quantity,track_inventory,is_active,status,image_url")
       .eq("organisation_id", organisationId).in("id", productIds);
     if (productError) { console.error("[TOTS STORE] Product checkout lookup failed:", productError); return NextResponse.json({error: "The products in your basket could not be verified."}, {status: 500}); }
     const products = ((productRows || []) as StoreProductRow[]).map(product => ({
@@ -421,13 +439,120 @@ export async function POST(req: Request) {
         sku: product.sku,
       }) ?? product.sku,
     }));
+    const restrictedProducts = products.filter(product =>
+      ["private", "contact_only"].includes(
+        String(product.purchase_access || "")
+      ) ||
+      (
+        organisationId === "2c96d537-2be4-4917-8982-e7491300f15f" &&
+        (
+          product.id === "9e0f2082-d795-45ab-bbc4-339f11e35365" ||
+          product.sku === "MTC-FLEXIBLE-WORKERS-10PACK"
+        )
+      )
+    );
+
+    if (restrictedProducts.length || invitationToken) {
+      if (
+        restrictedProducts.length !== 1 ||
+        productIds.length !== 1 ||
+        quantityByProduct.get(restrictedProducts[0].id) !== 1
+      ) {
+        return NextResponse.json({
+          error: "Private products must be purchased individually."
+        }, {status: 403});
+      }
+
+      if (!invitationToken || privateBody.acceptedTerms !== true) {
+        return NextResponse.json({
+          error: "An approved invitation and acceptance of the terms are required."
+        }, {status: 403});
+      }
+
+      try {
+        privateInvitation = await getPurchaseInvitation(invitationToken);
+      } catch {
+        return NextResponse.json({
+          error: "This private invitation is no longer available."
+        }, {status: 403});
+      }
+
+      const restrictedProduct = restrictedProducts[0];
+
+      if (
+        privateInvitation.organisation_id !== organisationId ||
+        privateInvitation.product_id !== restrictedProduct.id ||
+        normaliseInvitationEmail(body.customer?.email) !==
+          normaliseInvitationEmail(privateInvitation.customer_email)
+      ) {
+        return NextResponse.json({
+          error: "The invitation does not match this purchase."
+        }, {status: 403});
+      }
+
+      if (requestedDiscountCode || customUnitPriceByProduct.size) {
+        return NextResponse.json({
+          error: "Discounts and custom prices cannot be used with private invitations."
+        }, {status: 400});
+      }
+
+      if (organisationId === "2c96d537-2be4-4917-8982-e7491300f15f") {
+        const offshore =
+          restrictedProduct.id === "9e0f2082-d795-45ab-bbc4-339f11e35365";
+
+        const flexible =
+          restrictedProduct.sku === "MTC-FLEXIBLE-WORKERS-10PACK";
+
+        if (offshore || flexible) {
+          try {
+            await assertMtcPrivatePurchaseEligibility(
+              privateInvitation.customer_email
+            );
+          } catch (error) {
+            return NextResponse.json({
+              error: error instanceof Error
+                ? error.message
+                : "Membership eligibility could not be verified."
+            }, {status: 403});
+          }
+        }
+
+
+        if (
+          checkoutCurrency !== "gbp" ||
+          (offshore && (
+            Number(restrictedProduct.price) !== 49 ||
+            restrictedProduct.purchase_type !== "subscription" ||
+            restrictedProduct.billing_interval !== "month"
+          )) ||
+          (flexible && (
+            Number(restrictedProduct.price) !== 120 ||
+            restrictedProduct.purchase_type !== "one_off"
+          ))
+        ) {
+          return NextResponse.json({
+            error: "The private product configuration could not be verified."
+          }, {status: 409});
+        }
+      }
+    }
+
     const validatedLines: ValidatedLine[] = [];
     const hasCouplesMembershipRequested = products.filter(isCouplesMembershipProduct).length === 1;
     for (const productId of productIds) {
       const product = products.find(row => row.id === productId);
       if (!product) return NextResponse.json({error: "One of the products in your basket is no longer available."}, {status: 400});
       if (product.is_active === false || product.status !== "active") return NextResponse.json({error: `${product.name} is no longer available.`}, {status: 400});
-      if (blocksDirectCheckout(product)) {
+      if (
+        blocksDirectCheckout(product) &&
+        !(
+          privateInvitation &&
+          privateInvitation.product_id === product.id &&
+          privateInvitation.organisation_id === organisationId &&
+          ["private", "contact_only"].includes(product.purchase_access) &&
+          getSellingModel(product) === "service"
+        )
+      ) {
         const sellingModel = getSellingModel(product);
         return NextResponse.json({error: sellingModel === "customisable" ? `${product.name} needs customisation details before it can be ordered.` : `${product.name} must be requested from the business before payment.`, sellingModel, requiresRequest: true}, {status: 400});
       }
@@ -520,6 +645,23 @@ export async function POST(req: Request) {
       await deletePendingOrder(orderData.id); createdOrderId = null;
       return NextResponse.json({error: error instanceof Error ? error.message : "The membership details could not be validated."}, {status: 400});
     }
+    if (privateInvitation) {
+      const approvedEmail =
+        normaliseInvitationEmail(privateInvitation.customer_email);
+
+      if (validatedBeneficiaries.some(beneficiary =>
+        beneficiary.beneficiary_type !== "adult" ||
+        normaliseInvitationEmail(beneficiary.email) !== approvedEmail
+      )) {
+        await deletePendingOrder(orderData.id);
+        createdOrderId = null;
+
+        return NextResponse.json({
+          error: "The membership must belong to the approved customer."
+        }, {status: 403});
+      }
+    }
+
     const primaryAdult = validatedBeneficiaries.find(b => b.beneficiary_type === "adult" && b.is_primary === true);
     if (primaryAdult) {
       if (!customerName) customerName = `${primaryAdult.first_name} ${primaryAdult.last_name}`.trim();
@@ -644,15 +786,121 @@ export async function POST(req: Request) {
       createdCouponId = coupon.id;
       sessionParams.discounts = [{coupon: coupon.id}];
     }
+    if (privateInvitation) {
+      const now = new Date().toISOString();
+
+      const {data: reservation, error: reservationError} =
+        await supabaseAdmin
+          .from("store_purchase_invitations")
+          .update({
+            order_id: orderData.id,
+            status: "checkout_started",
+            checkout_started_at: now,
+            updated_at: now,
+          })
+          .eq("id", privateInvitation.id)
+          .eq("status", "pending")
+          .eq("eligibility_verified", true)
+          .is("order_id", null)
+          .is("redeemed_at", null)
+          .is("revoked_at", null)
+          .gt("expires_at", now)
+          .select("id")
+          .maybeSingle();
+
+      if (reservationError || !reservation) {
+        await deletePendingOrder(orderData.id);
+        createdOrderId = null;
+
+        return NextResponse.json({
+          error: "This invitation is already in use or has expired."
+        }, {status: 409});
+      }
+
+      metadata.private_invitation_id = privateInvitation.id;
+      metadata.private_terms_version = "2026-12-30-v1";
+      metadata.private_terms_accepted_at = now;
+
+      if (subscriptionLines.some(line =>
+        line.product.id === "9e0f2082-d795-45ab-bbc4-339f11e35365"
+      )) {
+        metadata.minimum_term_months = "3";
+        metadata.cancellation_notice_days = "30";
+      }
+
+      if (isSubscriptionCheckout) {
+        sessionParams.subscription_data = {
+          ...sessionParams.subscription_data,
+          metadata: {
+            ...sessionParams.subscription_data?.metadata,
+            ...metadata,
+          },
+        };
+      }
+
+      sessionParams.payment_method_types = ["card"];
+    }
+
     let session: Stripe.Checkout.Session;
-    try { session = await stripe.checkout.sessions.create(sessionParams, {stripeAccount: connectedStripeAccountId}); stripeCheckoutCreated = true; }
+    try {
+      session = await stripe.checkout.sessions.create(sessionParams, {
+        stripeAccount: connectedStripeAccountId,
+        ...(privateInvitation
+          ? {idempotencyKey: `private-purchase-${orderData.id}`}
+          : {}),
+      });
+      stripeCheckoutCreated = true;
+    }
     catch (error) {
       console.error("[TOTS STORE] Connected Stripe session creation failed:", error);
+
+      if (privateInvitation) {
+        // Stripe may have created a session even if the response was lost.
+        // Retain the reservation for reconciliation rather than risk a
+        // second checkout or deleting an order that could still be paid.
+        stripeCheckoutCreated = true;
+
+        return NextResponse.json({
+          error: "Your private checkout could not be confirmed. Please contact the store before trying again."
+        }, {status: 503});
+      }
+
       await deletePendingOrder(orderData.id); createdOrderId = null;
       await deleteConnectedCoupon(createdCouponId, connectedStripeAccountId); createdCouponId = null;
       throw error;
     }
     if (!session.url) throw new Error("Stripe created the checkout but did not return a checkout URL.");
+
+    if (privateInvitation) {
+      const {data: savedInvitation, error: invitationSaveError} =
+        await supabaseAdmin
+          .from("store_purchase_invitations")
+          .update({
+            stripe_checkout_session_id: session.id,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", privateInvitation.id)
+          .eq("order_id", orderData.id)
+          .eq("status", "checkout_started")
+          .select("id")
+          .maybeSingle();
+
+      if (invitationSaveError || !savedInvitation) {
+        // Do not return an unbound checkout URL to the customer.
+        try {
+          await stripe.checkout.sessions.expire(session.id, {
+            stripeAccount: connectedStripeAccountId,
+          });
+        } catch {
+          console.error("[PRIVATE PURCHASE] Session requires reconciliation.");
+        }
+
+        throw new Error(
+          "Your private checkout could not be confirmed. Please contact the store."
+        );
+      }
+    }
+
     const initialPaymentIntentId = typeof session.payment_intent === "string" ? session.payment_intent : null;
     const initialStripeCustomerId = typeof session.customer === "string" ? session.customer : null;
     const initialSubscriptionId = typeof session.subscription === "string" ? session.subscription : null;

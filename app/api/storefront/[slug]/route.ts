@@ -10,8 +10,6 @@ function requireEnv(name: string) {
   return value;
 }
 
-const MTC_STORE_SLUG = "moray-training-club";
-const MTC_OFFSHORE_PRODUCT_ID_PREFIX = "9e0f2082";
 
 const supabaseAdmin = createClient(
   requireEnv("NEXT_PUBLIC_SUPABASE_URL"),
@@ -157,7 +155,15 @@ export async function GET(
           billing_interval,
           external_system,
           external_plan_code,
-          beneficiary_mode
+          beneficiary_mode,
+          purchase_access,
+          selling_model,
+          unlimited,
+          weekly_limit,
+          monthly_limit,
+          family_addon_eligible,
+          family_addon_discount,
+          family_addon_requires_couples
         `)
         .eq("organisation_id", settings.organisation_id),
     ]);
@@ -176,17 +182,11 @@ export async function GET(
     }
 
     const products = (productResult.data || [])
-      .filter((product) => {
-        // Normally the public storefront only exposes active products.
-        // MTC Offshore is an intentional exception: it may remain archived/inactive
-        // for migration/admin purposes but still needs to be purchasable publicly.
-        const isMtcOffshore =
-          safeSlug === MTC_STORE_SLUG &&
-          typeof product.id === "string" &&
-          product.id.toLowerCase().startsWith(MTC_OFFSHORE_PRODUCT_ID_PREFIX);
-
-        return product.is_active !== false || isMtcOffshore;
-      })
+      .filter((product) =>
+        product.is_active !== false &&
+        product.status === "active" &&
+        ["public", "contact_only"].includes(product.purchase_access)
+      )
       .filter(
         (product) => typeof product.name === "string" && product.name.trim()
       )

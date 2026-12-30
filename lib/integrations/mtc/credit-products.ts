@@ -3,6 +3,7 @@ export const MTC_CREDIT_ORGANISATION_ID = "2c96d537-2be4-4917-8982-e7491300f15f"
 
 const CREDITS_PER_UNIT: Readonly<Record<string, number>> = {
   "MTC-WALK-IN": 1,
+  "MTC-FLEXIBLE-WORKERS-10PACK": 10,
   "MTC-JANUARY-RESET": 18,
   "MTC-HYROX-BEGINNER-4WK": 8,
   "MTC-CROSSFIT-BEGINNER-4WK": 8,
@@ -36,6 +37,10 @@ export function resolveMtcCreditSku(input: {
 
 export function expectedMtcCredits(sku: string, quantity: number): number {
   const perUnit = Object.hasOwn(CREDITS_PER_UNIT, sku) ? CREDITS_PER_UNIT[sku] : undefined;
+  if (sku === "MTC-FLEXIBLE-WORKERS-10PACK" && quantity !== 1) {
+    throw new Error("Only one flexible workers' pack can be purchased per order.");
+  }
+
   const total = (perUnit ?? 0) * quantity;
   if (!perUnit || !Number.isSafeInteger(quantity) || quantity <= 0 || !Number.isSafeInteger(total)) {
     throw new Error("Invalid MTC credit SKU or quantity.");

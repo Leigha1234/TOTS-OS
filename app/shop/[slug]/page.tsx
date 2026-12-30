@@ -40,6 +40,7 @@ import {
 } from "lucide-react";
 
 import { useParams, useSearchParams } from "next/navigation";
+import Link from "next/link";
 
 // ============================================================
 // TYPES
@@ -119,6 +120,10 @@ type SellingModel =
   | "service";
 
 type Product = {
+  purchase_access?: "public" | "contact_only" | "private" | null;
+  unlimited?: boolean | null;
+  weekly_limit?: number | null;
+  monthly_limit?: number | null;
   id: string;
 
   organisation_id?: string | null;
@@ -1296,6 +1301,30 @@ function getProductFulfilmentText(
 // PAGE
 // ============================================================
 
+function productDetailPath(storeSlug: string, product: Product) {
+  return `/shop/${encodeURIComponent(storeSlug)}/product/${encodeURIComponent(product.slug || product.id)}`;
+}
+
+function ProductDetailsLink({ product }: { product: Product }) {
+  const params = useParams();
+  const searchParams = useSearchParams();
+  const slug = String(params?.slug || "");
+  const query = new URLSearchParams(searchParams?.toString() || "");
+  query.delete("session_id");
+  query.delete("purchase");
+  const suffix = query.toString();
+
+  return (
+    <Link
+      href={`${productDetailPath(slug, product)}${suffix ? `?${suffix}` : ""}`}
+      className="mt-4 inline-flex items-center gap-2 text-xs font-bold underline underline-offset-4"
+      style={{ color: "var(--store-text)" }}
+    >
+      View full details <ArrowRight size={14} />
+    </Link>
+  );
+}
+
 export default function ShopFrontPage() {
   const params =
     useParams();
@@ -1312,6 +1341,11 @@ export default function ShopFrontPage() {
           )
         ? params.slug[0]
         : "";
+
+  const detailSlug =
+    typeof params?.productSlug === "string"
+      ? params.productSlug
+      : "";
 
   const isOrganisedTypes =
     ["the-organised-types", "mor"].includes(slug.toLowerCase());
@@ -1733,13 +1767,13 @@ export default function ShopFrontPage() {
               .filter(
                 (product) =>
                   String(product.id || "") === "9e0f2082-0000-0000-0000-000000000000" ||
-                  String(product.id || "").startsWith("9e0f2082") ||
+                  String(product.id || "") === "9e0f2082-d795-45ab-bbc4-339f11e35365" ||
                   product.is_active !== false
               )
               .filter(
                 (product) =>
                   String(product.id || "") === "9e0f2082-0000-0000-0000-000000000000" ||
-                  String(product.id || "").startsWith("9e0f2082") ||
+                  String(product.id || "") === "9e0f2082-d795-45ab-bbc4-339f11e35365" ||
                   !product.status ||
                   product.status === "active"
               )
@@ -1749,7 +1783,7 @@ export default function ShopFrontPage() {
               .filter((product) => {
                 // Offshore is a current special membership and should be visible
                 // even if older metadata on the product contains legacy wording.
-                if (String(product.id || "").startsWith("9e0f2082")) {
+                if (String(product.id || "") === "9e0f2082-d795-45ab-bbc4-339f11e35365") {
                   return true;
                 }
 
@@ -1832,7 +1866,12 @@ export default function ShopFrontPage() {
           );
 
           setProducts(
-            cleanedProducts
+            cleanedProducts.filter((product) =>
+              product.purchase_access !== "private" &&
+              product.is_active !== false &&
+              product.status !== "archived" &&
+              product.status !== "draft"
+            )
           );
 
           setProductLoadWarning(
@@ -2521,6 +2560,16 @@ export default function ShopFrontPage() {
     product: Product,
     customUnitPrice?: number
   ) {
+    if (product.purchase_access === "private") return;
+
+    if (
+      product.purchase_access === "contact_only" ||
+      product.id === "9e0f2082-d795-45ab-bbc4-339f11e35365"
+    ) {
+      requestProduct(product);
+      return;
+    }
+
     if (
       isOutOfStock(
         product
@@ -3305,6 +3354,16 @@ export default function ShopFrontPage() {
   const showPrices =
     store?.show_prices !==
     false;
+
+  const detailProduct = detailSlug
+    ? products.find((product) =>
+        product.purchase_access !== "private" &&
+        product.is_active !== false &&
+        product.status !== "archived" &&
+        product.status !== "draft" &&
+        (product.slug === detailSlug || product.id === detailSlug)
+      )
+    : undefined;
 
   // ==========================================================
   // LOADING
@@ -4945,6 +5004,32 @@ export default function ShopFrontPage() {
       >
         <div className="mx-auto max-w-[1360px]">
 
+          {detailSlug ? (
+            <div className="mx-auto max-w-5xl">
+              <Link
+                href={isMTC ? mtcMembershipsStoreUrl : mtcStoreBaseUrl}
+                className="mb-8 inline-flex items-center gap-2 text-sm font-bold underline"
+              >
+                ← Back to {isMTC ? "memberships" : "shop"}
+              </Link>
+
+              {detailProduct ? (
+                <ProductDetailView
+                  product={detailProduct}
+                  primary={primary}
+                  onAdd={() => addToCart(detailProduct)}
+                  onRequest={() => requestProduct(detailProduct)}
+                />
+              ) : (
+                <EmptyState
+                  icon={<Package size={26} />}
+                  title="Product unavailable"
+                  description="This product is not publicly available or is no longer listed."
+                />
+              )}
+            </div>
+          ) : (
+          <>
           {isMTC && mtcView === "memberships" && visibleProducts.filter(isMtcJanuaryReset).map((product) => (
             <div key={product.id} className="mb-9" id={`january-reset-${product.id}`}>
               <MembershipCard product={product} primary={primary} onChoose={() => addToCart(product)} />
@@ -5219,6 +5304,7 @@ export default function ShopFrontPage() {
                                   </div>
                                   <span className="rounded-full bg-[#f5f5f5] px-3 py-1.5 text-[11px] font-semibold text-stone-700">Collect at MTC</span>
                                 </div>
+                                <ProductDetailsLink product={product} />
                                 <p className="mt-4 flex items-center gap-2 text-xs text-stone-600"><MapPin size={14} className="shrink-0 text-[#111111]"/> Free collection · Valid for 6 months</p>
                                 <button type="button" onClick={() => addToCart(product)} disabled={unavailable} className="mt-5 flex w-full items-center justify-between rounded-xl bg-[#111111] px-5 py-4 text-xs font-extrabold uppercase tracking-wider text-white transition hover:bg-[#303030] disabled:cursor-not-allowed disabled:opacity-50">
                                   <span>{unavailable ? "Unavailable" : "Add to basket"}</span><ArrowRight size={17}/>
@@ -5284,7 +5370,7 @@ export default function ShopFrontPage() {
                       const productSlug = String(product.slug || "").trim().toLowerCase();
                       const productSku = String(product.sku || "").trim().toLowerCase();
 
-                      const isOffshoreMembership = String(product.id || "").startsWith("9e0f2082");
+                      const isOffshoreMembership = String(product.id || "") === "9e0f2082-d795-45ab-bbc4-339f11e35365";
 
                       return (
                         isOffshoreMembership ||
@@ -5349,6 +5435,8 @@ export default function ShopFrontPage() {
               title="No matches found."
               description="Try another search term or clear your filters."
             />
+          )}
+          </>
           )}
 
         </div>
@@ -7589,6 +7677,140 @@ function mtcCourseTitle(product: Product) {
   return name.replace(/\s*[-–—|,(]?\s*(?:starting\s+|starts\s+|from\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:January|February|March|April|May|June|July|August|September|October|November|December)(?:\s+\d{1,2}(?:st|nd|rd|th)?)?(?:\s+\d{4})?\s*\)?$/i, "").trim() || name;
 }
 
+function ProductDetailView({
+  product,
+  primary,
+  onAdd,
+  onRequest,
+}: {
+  product: Product;
+  primary: string;
+  onAdd: () => void;
+  onRequest: () => void;
+}) {
+  const offshore =
+    product.id === "9e0f2082-d795-45ab-bbc4-339f11e35365";
+
+  const model = inferSellingModel(product);
+  const contactOnly =
+    offshore ||
+    product.purchase_access === "contact_only" ||
+    model === "customisable" ||
+    model === "request_to_order";
+
+  const recurring = product.purchase_type === "subscription";
+  const image = getProductImage(product);
+  const unavailable = !contactOnly && isOutOfStock(product);
+
+  const benefits = [
+    product.unlimited === true || offshore
+      ? "Unlimited classes"
+      : null,
+    Number(product.weekly_limit) > 0
+      ? `${product.weekly_limit} sessions per week`
+      : null,
+    Number(product.monthly_limit) > 0
+      ? `${product.monthly_limit} sessions per month`
+      : null,
+    offshore ? "No joining fee" : null,
+    offshore ? "Three-month minimum membership" : null,
+    offshore ? "30 days’ cancellation notice after the minimum term" : null,
+    offshore ? "Work eligibility must be confirmed by the club" : null,
+    recurring ? "Recurring membership payment" : "One-off payment",
+  ].filter(Boolean);
+
+  return (
+    <article
+      className="overflow-hidden border"
+      style={{
+        background: "var(--store-surface)",
+        borderRadius: "var(--store-radius)",
+      }}
+    >
+      <div className={image ? "grid lg:grid-cols-2" : ""}>
+        {image && (
+          <img
+            src={image}
+            alt={product.name}
+            className="h-full min-h-[280px] w-full object-cover"
+          />
+        )}
+
+        <div className="p-7 sm:p-12">
+          <p
+            className="text-xs font-black uppercase tracking-widest"
+            style={{ color: primary }}
+          >
+            {offshore ? "For rotational workers" : product.category || "Product details"}
+          </p>
+
+          <h1 className="mt-4 text-4xl font-black tracking-tight sm:text-6xl">
+            {product.name}
+          </h1>
+
+          <p className="mt-6 text-5xl font-black">
+            {formatCurrency(product.price)}
+            {recurring && (
+              <span className="ml-2 text-sm font-medium">
+                / {product.billing_interval || "month"}
+              </span>
+            )}
+          </p>
+
+          <p
+            className="mt-6 whitespace-pre-line text-base leading-8"
+            style={{ color: "var(--store-muted)" }}
+          >
+            {product.description || getProductFulfilmentText(product)}
+          </p>
+
+          <div className="my-8 space-y-4 border-y py-7">
+            {benefits.map((benefit) => (
+              <div key={benefit} className="flex items-start gap-3">
+                <Check size={18} style={{ color: primary }} />
+                <span>{benefit}</span>
+              </div>
+            ))}
+          </div>
+
+          {offshore && (
+            <p className="mb-6 text-sm leading-6">
+              Contact the team to confirm your eligibility.
+              If a monthly membership is unsuitable, ask us about
+              the Flexible Workers’ 10-Class Pack.
+            </p>
+          )}
+
+          <button
+            type="button"
+            disabled={unavailable}
+            onClick={contactOnly ? onRequest : onAdd}
+            className="store-primary-action flex w-full items-center justify-between px-6 py-5 text-sm font-black uppercase tracking-wider disabled:opacity-50"
+            style={{
+              background: primary,
+              color: "var(--store-button-text)",
+              borderRadius: "var(--store-radius)",
+            }}
+          >
+            {contactOnly
+              ? "Contact us"
+              : unavailable
+                ? "Unavailable"
+                : isMtcJanuaryReset(product)
+                  ? "Claim my place"
+                  : isMtcCourse(product)
+                    ? "Book course"
+                    : recurring
+                      ? "Choose membership"
+                      : "Add to basket"}
+            <ArrowRight size={18} />
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
 function MembershipShopSections({
   products,
   primary,
@@ -7723,7 +7945,12 @@ function MembershipCard({
     productType !== "membership" &&
       (/walk[ -]?in|drop[ -]?in|day pass|single session|one[ -]?off/.test(`${name} ${sku} ${category}`.toLowerCase()));
 
-  const unlimited = !oneOff && /unlimited/i.test(name);
+  const contactOnly =
+    product.purchase_access === "contact_only" ||
+    product.id === "9e0f2082-d795-45ab-bbc4-339f11e35365";
+
+  const unlimited = !oneOff &&
+    (product.unlimited === true || /unlimited/i.test(name));
   const couple = !oneOff && /couple/i.test(name);
   const junior = !oneOff && (/^JUNIOR_/.test(String(product.external_plan_code || "").toUpperCase()) || /junior/i.test(name));
   const kids = !oneOff && /kid/i.test(name);
@@ -7772,7 +7999,7 @@ function MembershipCard({
         borderRadius: "var(--store-radius)",
       }}
     >
-      {unlimited && (
+      {unlimited && !contactOnly && (
         <div
           className="absolute right-0 top-0 px-5 py-2 text-[8px] font-black uppercase tracking-[.18em]"
           style={{ background: primary, color: "var(--store-button-text)" }}
@@ -7792,6 +8019,8 @@ function MembershipCard({
         <h3 className="mt-5 text-4xl font-black uppercase leading-[.95] tracking-[-.04em] sm:text-5xl">
           {title}
         </h3>
+
+        <ProductDetailsLink product={product} />
 
         <p
           className="mt-4 text-sm leading-6"
@@ -7907,7 +8136,7 @@ function MembershipCard({
         <button
           type="button"
           onClick={onChoose}
-          aria-label={`${januaryReset ? "Claim my place on" : course ? "Book" : oneOff ? "Book" : "Choose"} ${title} for ${formatCurrency(price)}${oneOff ? "" : " per month"}`}
+          aria-label={`${contactOnly ? "Contact us about" : januaryReset ? "Claim my place on" : course ? "Book" : oneOff ? "Book" : "Choose"} ${title} for ${formatCurrency(price)}${oneOff ? "" : " per month"}`}
           data-store-primary="true"
           className="store-primary-action mt-6 flex w-full items-center justify-between px-5 py-4 text-[10px] font-black uppercase tracking-[.16em] transition hover:-translate-y-0.5"
           style={{
@@ -7916,7 +8145,7 @@ function MembershipCard({
             borderRadius: "var(--store-radius)",
           }}
         >
-          {januaryReset ? "Claim my place" : course ? "Book course" : oneOff ? "Book one-off session" : "Choose membership"}
+          {contactOnly ? "Contact us" : januaryReset ? "Claim my place" : course ? "Book course" : oneOff ? "Book one-off session" : "Choose membership"}
           <ArrowRight size={16} aria-hidden="true" />
         </button>
       </div>
@@ -8127,6 +8356,7 @@ function ProductCard({
     );
 
   const requestAction =
+    product.purchase_access === "contact_only" ||
     sellingModel ===
       "customisable" ||
     sellingModel ===
@@ -8231,6 +8461,8 @@ function ProductCard({
             product.name
           }
         </h3>
+
+        <ProductDetailsLink product={product} />
 
         {product.description ? (
           <p className="mt-2 line-clamp-2 min-h-[42px] text-[10px] leading-5 text-stone-400">
@@ -8348,9 +8580,9 @@ function ProductCard({
               {outOfStock &&
               !requestAction
                 ? "Unavailable"
-                : getProductActionLabel(
-                    product
-                  )}
+                : product.purchase_access === "contact_only"
+                  ? "Contact us"
+                  : getProductActionLabel(product)}
             </span>
 
             {(!outOfStock ||
